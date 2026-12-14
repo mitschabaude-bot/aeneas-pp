@@ -1398,26 +1398,74 @@ let extract_attributes (span : Meta.span) (ctx : extraction_ctx)
 let insert_req_space (fmt : F.formatter) (space : bool ref) : unit =
   if !space then space := false else F.pp_print_space fmt ()
 
-(** The type variables and trait clauses which the given types, expressions and
-    generic arguments mention *)
-let mentioned_generics ?(tys : ty list = []) ?(exprs : texpr list = [])
-    ?(args : generic_args list = []) ?(trait_refs : trait_ref list = []) () :
-    TypeVarId.Set.t * TraitClauseId.Set.t =
+(** The type variables and trait clauses which the given types, expressions,
+    generic arguments, trait references and function references mention, as
+    printed: the type arguments that builtin types, functions and trait
+    implementations filter out (for instance an allocator) mention nothing. *)
+let mentioned_generics (ctx : extraction_ctx) ?(tys : ty list = [])
+    ?(exprs : texpr list = []) ?(args : generic_args list = [])
+    ?(trait_refs : trait_ref list = []) ?(fun_refs : fun_decl_ref list = []) ()
+    : TypeVarId.Set.t * TraitClauseId.Set.t =
   let types = ref TypeVarId.Set.empty in
   let clauses = ref TraitClauseId.Set.empty in
+  let filter (keep : bool list option) (generics : generic_args) =
+    match keep with
+    | None -> generics
+    | Some keep ->
+        let types =
+          List.filter_map
+            (fun (b, ty) -> if b then Some ty else None)
+            (List.combine keep generics.types)
+        in
+        { generics with types }
+  in
+  let fun_filter (id : fun_decl_id) =
+    FunDeclId.TreeMap.find_opt id ctx.funs_filter_type_args_map
+  in
   let visitor =
     object
-      inherit [_] iter_expr
+      inherit [_] iter_expr as super
       method! visit_type_var_id _ id = types := TypeVarId.Set.add id !types
 
       method! visit_trait_clause_id _ id =
         clauses := TraitClauseId.Set.add id !clauses
+
+      method! visit_TAdt env type_id generics =
+        let keep =
+          match type_id with
+          | TAdtId id ->
+              TypeDeclId.TreeMap.find_opt id ctx.types_filter_type_args_map
+          | _ -> None
+        in
+        super#visit_TAdt env type_id (filter keep generics)
+
+      method! visit_TraitImpl env id generics =
+        super#visit_TraitImpl env id
+          (filter
+             (TraitImplId.TreeMap.find_opt id
+                ctx.trait_impls_filter_type_args_map)
+             generics)
+
+      method! visit_qualif env (q : qualif) =
+        let keep =
+          match q.id with
+          | FunOrOp (Fun (FromLlbc (FunId id, _))) -> fun_filter id
+          | AdtCons { adt_id = TAdtId id; _ } ->
+              TypeDeclId.TreeMap.find_opt id ctx.types_filter_type_args_map
+          | _ -> None
+        in
+        super#visit_qualif env { q with generics = filter keep q.generics }
+
+      method! visit_fun_decl_ref env (f : fun_decl_ref) =
+        super#visit_fun_decl_ref env
+          { f with fun_generics = filter (fun_filter f.fun_id) f.fun_generics }
     end
   in
   List.iter (visitor#visit_ty ()) tys;
   List.iter (visitor#visit_texpr ()) exprs;
   List.iter (visitor#visit_generic_args ()) args;
   List.iter (visitor#visit_trait_ref ()) trait_refs;
+  List.iter (visitor#visit_fun_decl_ref ()) fun_refs;
   (!types, !clauses)
 
 (** - [as_implicits]: if [explicit] is [None], then we use this parameter to
@@ -1755,7 +1803,7 @@ let extract_type_decl_gen (ctx : extraction_ctx) (fmt : F.formatter)
     | Opaque -> None
     | _ ->
         Some
-          (mentioned_generics
+          (mentioned_generics ctx
              ~tys:(List.map (fun (f : field) -> f.field_ty) fields)
              ~args:
                (List.map

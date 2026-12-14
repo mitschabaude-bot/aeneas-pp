@@ -2078,7 +2078,7 @@ let extract_fun_parameters ~(unused_as_wildcard : bool) (space : bool ref)
     else
       Option.map
         (fun (body : fun_body) ->
-          mentioned_generics
+          mentioned_generics ctx
             ~tys:(def.signature.output :: def.signature.inputs)
             ~exprs:[ body.body ]
             ~args:
@@ -3721,7 +3721,7 @@ let extract_trait_decl_method_items_aux (ctx : extraction_ctx)
     let ({ inputs; output; _ } : fun_sig) = signature in
     let mentioned =
       Some
-        (mentioned_generics ~tys:(output :: inputs)
+        (mentioned_generics ctx ~tys:(output :: inputs)
            ~args:
              (List.map
                 (fun (clause : trait_param) -> clause.generics)
@@ -4373,20 +4373,21 @@ let extract_trait_impl (ctx : extraction_ctx) (fmt : F.formatter)
       impl.generics ctx
   in
   let mentioned =
-    mentioned_generics
+    mentioned_generics ctx
       ~tys:(List.map (fun (_, _, ty) -> ty) impl.types)
       ~args:
-        ((impl.impl_trait.decl_generics
+        (impl.impl_trait.decl_generics
          :: List.map (fun (_, _, (g : global_decl_ref)) -> g.global_generics)
-              impl.consts)
-        @ List.map
-            (fun (_, _, (m : fun_decl_ref binder)) ->
-              m.binder_value.fun_generics)
-            impl.methods
+              impl.consts
         @ List.map
             (fun (clause : trait_param) -> clause.generics)
             impl.generics.trait_clauses)
-      ~trait_refs:impl.parent_trait_refs ()
+      ~trait_refs:impl.parent_trait_refs
+      ~fun_refs:
+        (List.map
+           (fun (_, _, (m : fun_decl_ref binder)) -> m.binder_value)
+           impl.methods)
+      ()
   in
   extract_generic_params span ctx fmt TypeDeclId.TreeSet.empty
     ~mentioned:(Some mentioned) Item impl.generics (Some impl.explicit_info)

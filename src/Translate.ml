@@ -889,7 +889,7 @@ let print_unclamped (fmt : Format.formatter) (print : Format.formatter -> unit)
 
     Rem.: this function doesn't check [config.extract_fun_decls]: it should have
     been checked by the caller. *)
-let export_functions_group_scc (fmt : Format.formatter) (config : gen_config)
+let export_functions_group_scc inline_impl_funs (fmt : Format.formatter) (config : gen_config)
     (ctx : gen_ctx) (is_rec : bool) (decls : Pure.fun_decl list) : unit =
   (* Utility to check whether a function has a decrease clause *)
   let has_decreases_clause (def : Pure.fun_decl) : bool =
@@ -919,6 +919,19 @@ let export_functions_group_scc (fmt : Format.formatter) (config : gen_config)
      the start/end decl group functions with the extract_fun_decl function?
   *)
   (* Filter the definitions - we generate a list of continuations *)
+  let factor =
+    Option.is_some !Config.lean_factor_mutual && is_mut_rec
+    && not config.extract_decreases_clauses
+    && Extract.can_open_group ctx decls
+  in
+  let indexed = List.mapi (fun i d -> (i,d)) decls in
+  let callees (def : Pure.fun_decl) =
+    let deps = ReorderDecls.compute_body_fun_deps inline_impl_funs (Option.get def.body).body in
+    List.filter (fun (_, (d : Pure.fun_decl)) ->
+      ReorderDecls.FunIdSet.mem {def_id=d.def_id; lp_id=d.loop_id} deps) indexed
+  in
+  let pack = if factor then Extract.member_name ctx (List.hd decls) "_fix" else "" in
+  let slots = if factor then Array.of_list (List.map callees decls) else [||] in
   let extract_defs =
     List.mapi
       (fun i (def : Pure.fun_decl) ->
@@ -950,7 +963,9 @@ let export_functions_group_scc (fmt : Format.formatter) (config : gen_config)
         then
           Some
             ( (fun fmt ->
-                Extract.extract_fun_decl ctx fmt kind has_decr_clause def),
+                if factor then
+                  Extract.extract_fun_decl_gen (Wrapper (pack, i)) ctx fmt SingleNonRec false def
+                else Extract.extract_fun_decl ctx fmt kind has_decr_clause def),
               def )
         else None)
       decls
@@ -964,9 +979,30 @@ let export_functions_group_scc (fmt : Format.formatter) (config : gen_config)
     ctx.extracted_opaque := contains_opaque || !(ctx.extracted_opaque);
 
     print_unclamped fmt (fun fmt ->
-        Extract.start_fun_decl_group ctx fmt is_rec decls;
+        if factor then (
+          Extract.emit_recursion_metadata ctx fmt decls;
+          List.iteri (fun i def ->
+            Extract.extract_fun_decl_gen (OpenBody slots.(i)) ctx fmt SingleNonRec false def) decls;
+          List.iteri (fun i def ->
+            ignore (Extract.member_name ctx def "_open_mono");
+            Format.fprintf fmt "@,derive_open_mono %s %d@,"
+              (Extract.member_name ctx def "_open") (List.length slots.(i))) decls;
+          Format.fprintf fmt "@,@@[irreducible]@,def %s := aeneas_fix%% [" pack;
+          List.iteri (fun i def ->
+            if i > 0 then Format.pp_print_string fmt ",";
+            let ids = List.map (fun (j, _) -> string_of_int j) slots.(i) in
+            Format.fprintf fmt "@,  %s [%s]" (Extract.member_name ctx def "_open")
+              (String.concat ", " ids)) decls;
+          Format.fprintf fmt "]@,")
+        else Extract.start_fun_decl_group ctx fmt is_rec decls;
         List.iter (fun (extract, _) -> extract fmt) extract_defs;
-        Extract.end_fun_decl_group fmt is_rec decls;
+        if factor then
+          List.iteri (fun i def ->
+            let calls = List.map (fun (_, d) -> Extract.member_name ctx d "") slots.(i) in
+            Format.fprintf fmt "@,derive_fix_eq %s %s [%s]@,"
+              (Extract.member_name ctx def "") (Extract.member_name ctx def "_open")
+              (String.concat ", " calls)) decls
+        else Extract.end_fun_decl_group fmt is_rec decls;
         (* Prove that the helpers of the groups of mutually recursive functions
            and trait implementations are monotone in their closure dictionaries *)
         if Config.backend () = Lean && not is_rec then
@@ -1048,7 +1084,7 @@ let export_fun_decls_scc (fmt : Format.formatter) (config : gen_config)
     (* Extract the subgroups *)
     List.iter
       (fun (is_rec, decls) ->
-        export_functions_group_scc fmt config ctx is_rec decls)
+        export_functions_group_scc inline_impl_funs fmt config ctx is_rec decls)
       subgroups
 
 (** Export a group of function declarations.
@@ -1476,10 +1512,8 @@ type extract_file_info = {
           of the file *)
 }
 
-let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
-    : unit =
-  (* Open the file and create the formatter *)
-  let out = open_out fi.filename in
+let write_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
+    (out : out_channel) : unit =
   let fmt = Format.formatter_of_out_channel out in
   FormatCompat.use_byte_width fmt;
 
@@ -1574,7 +1608,9 @@ let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
          option -/\n";
       Printf.fprintf out "set_option maxRecDepth %d\n" !Config.max_recdepth;
       (* Declare the definitions as being noncomputable if needs be *)
-      if fi.noncomputable then
+      if fi.noncomputable && Option.is_some !Config.lean_factor_mutual then
+        Printf.fprintf out "\nnoncomputable section\n"
+      else if fi.noncomputable then
         Printf.fprintf out
           "\n\
            /- You can remove the following line by using the CLI option \
@@ -1628,8 +1664,19 @@ let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
         ^ " unique errors): " ^ fi.filename))
   else log#linfo (lazy ("Generated: " ^ fi.filename));
 
-  (* Flush and close the file *)
   close_out out
+
+(* A fatal name collision must not publish a prefix of a declaration group. *)
+let extract_file config ctx (fi : extract_file_info) =
+  let tmp, out = Filename.open_temp_file ~temp_dir:(Filename.dirname fi.filename)
+    ~perms:0o644 "aeneas" ".tmp" in
+  try
+    write_file config ctx fi out;
+    Sys.rename tmp fi.filename
+  with exn ->
+    close_out_noerr out;
+    Sys.remove tmp;
+    raise exn
 
 (** Compute the functions which the functions of the groups of mutually
     recursive functions and trait implementations call with a trait
@@ -2343,8 +2390,10 @@ let extract_translated_crate (filename : string) (dest_dir : string)
          custom_msg = ": function definitions";
          custom_imports = [];
          custom_includes =
-           [ types_module ] @ opaque_funs_module @ clauses_module;
-         noncomputable = has_opaque && not !Config.all_computable;
+           [ types_module ] @ opaque_funs_module @ clauses_module
+           @ Option.to_list !Config.lean_factor_mutual;
+         noncomputable = Option.is_some !Config.lean_factor_mutual
+           || (has_opaque && not !Config.all_computable);
        }
      in
      extract_file fun_config ctx file_info)

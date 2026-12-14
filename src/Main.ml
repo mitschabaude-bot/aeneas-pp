@@ -104,6 +104,9 @@ let () =
         Arg.String set_subdir,
         " Extract the files in a sub-folder; this option has an impact on the \
          import paths of the generated files" );
+      ( "-lean-factor-mutual",
+        Arg.String (fun m -> lean_factor_mutual := Some m),
+        " MODULE Factor fixed-parameter-free mutual groups using MODULE's monotonicity proofs" );
       ( "-use-lean-modules",
         Arg.Bool (fun b -> use_lean_modules := b),
         " Emit Lean files using the module system (default: true). Pass \
@@ -465,6 +468,12 @@ let () =
     "-split-files";
   check_arg_not !generate_lib_entry_point "-gen-lib-entry"
     (Option.is_some !subdir) "-subdir";
+  check_arg_implies (Option.is_some !lean_factor_mutual) "-lean-factor-mutual"
+    !split_files "-split-files";
+  check_arg_not (Option.is_some !lean_factor_mutual) "-lean-factor-mutual"
+    !all_computable "-all-computable";
+  if Option.is_some !lean_factor_mutual && backend () <> Lean then
+    fail_with_error "The -lean-factor-mutual option is valid only for the Lean backend";
   if !lean_gen_lakefile && not (backend () = Lean) then
     fail_with_error
       "The -lean-default-lakefile option is valid only for the Lean backend";

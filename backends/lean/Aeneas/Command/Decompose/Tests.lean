@@ -2821,4 +2821,26 @@ example (large : Result ((Nat × Nat) × (Nat → Result Nat))) :
         let n ← restore pair.1
         pure (n + pair.2)) := crossUniverseNamedPair.fold large
 
+-- ============================================================================
+-- Pure tuple lets: `letAt` and `afterLets` navigate past `let (a, b, c) := t`
+-- ============================================================================
+
+def pureTuple (t : U32 × U32 × U32) : Result U32 := do
+  let (a, b, c) := t
+  let x ← a + b
+  let y ← x + c
+  y + 1#u32
+
+#decompose pureTuple pureTuple.fold
+  letAt 2 (full) => pureTuple_y
+  afterLets full => pureTuple_tail
+
+example (t : U32 × U32 × U32) :
+    pureTuple t =
+      (do
+        let (a, b, c) := t
+        let x ← a + b
+        let y ← pureTuple_y c x
+        pureTuple_tail y) := pureTuple.fold t
+
 end Aeneas.Command.Decompose.Tests

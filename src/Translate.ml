@@ -1705,6 +1705,7 @@ let compute_closure_mono_funs (crate : crate)
 let extract_translated_crate (filename : string) (dest_dir : string)
     (subdir : string option) (crate : crate) (trans_ctx : trans_ctx)
     (trans_crate : translated_crate) (extracted_opaque : bool ref) : unit =
+  Extract.reset_lean_seal_matches ();
   let {
     type_decls = trans_types;
     fun_decls = trans_funs;
@@ -2395,6 +2396,7 @@ let extract_translated_crate (filename : string) (dest_dir : string)
          Maybe generate it if the user asks for it?
       *)
   | Lean ->
+      Extract.check_lean_seal_matches ();
       (*
        * Generate the library entry point, if the crate is split between
        * different files.

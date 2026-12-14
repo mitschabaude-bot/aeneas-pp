@@ -231,6 +231,11 @@ let lean_gen_lakefile = ref false
 (** Only for Lean: emit a translation.json file alongside the Lean files. *)
 let emit_json = ref false
 
+(** Only for Lean: list of fully qualified Rust function item names (as
+    formatted by [ExtractBase.name_to_string]) to emit as sealed stand-ins:
+    [NAME.source], [opaque NAME.sealed], [def NAME], and [theorem NAME.eq_source]. *)
+let lean_seal : string list ref = ref []
+
 (** If true, treat the unit functions (function taking no inputs and returning
     no outputs) as unit tests: evaluate them with the interpreter and check that
     they don't panic. *)

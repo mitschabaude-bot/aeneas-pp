@@ -2074,17 +2074,19 @@ let extract_fun_parameters ~(unused_as_wildcard : bool) (space : bool ref)
   F.pp_open_hovbox fmt 0;
   let explicit = def.signature.explicit_info in
   let mentioned =
-    Option.map
-      (fun (body : fun_body) ->
-        mentioned_generics
-          ~tys:(def.signature.output :: def.signature.inputs)
-          ~exprs:[ body.body ]
-          ~args:
-            (List.map
-               (fun (clause : trait_param) -> clause.generics)
-               def.signature.generics.trait_clauses)
-          ())
-      def.body
+    if not unused_as_wildcard then None
+    else
+      Option.map
+        (fun (body : fun_body) ->
+          mentioned_generics
+            ~tys:(def.signature.output :: def.signature.inputs)
+            ~exprs:[ body.body ]
+            ~args:
+              (List.map
+                 (fun (clause : trait_param) -> clause.generics)
+                 def.signature.generics.trait_clauses)
+            ())
+        def.body
   in
   (let space = Some space in
    extract_generic_params def.item_meta.span ctx fmt TypeDeclId.TreeSet.empty

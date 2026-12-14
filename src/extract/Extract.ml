@@ -2073,10 +2073,23 @@ let extract_fun_parameters (space : bool ref) (ctx : extraction_ctx)
   (* Open a box for the generics *)
   F.pp_open_hovbox fmt 0;
   let explicit = def.signature.explicit_info in
+  let mentioned =
+    Option.map
+      (fun (body : fun_body) ->
+        mentioned_generics
+          ~tys:(def.signature.output :: def.signature.inputs)
+          ~exprs:[ body.body ]
+          ~args:
+            (List.map
+               (fun (clause : trait_param) -> clause.generics)
+               def.signature.generics.trait_clauses)
+          ())
+      def.body
+  in
   (let space = Some space in
    extract_generic_params def.item_meta.span ctx fmt TypeDeclId.TreeSet.empty
-     ~space Item def.signature.generics (Some explicit) type_params cg_params
-     trait_clauses);
+     ~space ~mentioned Item def.signature.generics (Some explicit) type_params
+     cg_params trait_clauses);
   (* Close the box for the generics *)
   F.pp_close_box fmt ();
   (* The input parameters - note that doing this adds bindings to the context *)

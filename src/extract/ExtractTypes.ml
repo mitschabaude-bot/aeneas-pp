@@ -1416,18 +1416,47 @@ let extract_attributes (span : Meta.span) (ctx : extraction_ctx)
 let insert_req_space (fmt : F.formatter) (space : bool ref) : unit =
   if !space then space := false else F.pp_print_space fmt ()
 
+(** The type variables and trait clauses which the given types, expressions and
+    generic arguments mention *)
+let mentioned_generics ?(tys : ty list = []) ?(exprs : texpr list = [])
+    ?(args : generic_args list = []) () : TypeVarId.Set.t * TraitClauseId.Set.t
+    =
+  let types = ref TypeVarId.Set.empty in
+  let clauses = ref TraitClauseId.Set.empty in
+  let visitor =
+    object
+      inherit [_] iter_expr
+      method! visit_type_var_id _ id = types := TypeVarId.Set.add id !types
+
+      method! visit_trait_clause_id _ id =
+        clauses := TraitClauseId.Set.add id !clauses
+    end
+  in
+  List.iter (visitor#visit_ty ()) tys;
+  List.iter (visitor#visit_texpr ()) exprs;
+  List.iter (visitor#visit_generic_args ()) args;
+  (!types, !clauses)
+
 (** - [as_implicits]: if [explicit] is [None], then we use this parameter to
       control whether the parameters should be extract as explicit or implicit.
+    - [mentioned]: the type variables and trait clauses the declaration uses.
+      In Lean, an explicit parameter it doesn't use is bound as [_].
 *)
 let extract_generic_params (span : Meta.span) (ctx : extraction_ctx)
     (fmt : F.formatter) (no_params_tys : TypeDeclId.TreeSet.t)
     ?(use_forall = false) ?(use_fun = false) ?(use_forall_use_sep = true)
     ?(use_arrows = false) ?(as_implicits : bool = false)
-    ?(space : bool ref option = None) (origin : generic_origin)
-    (generics : generic_params) (explicit : explicit_info option)
-    (type_params : string list) (cg_params : string list)
-    (trait_clauses : string list) : unit =
+    ?(space : bool ref option = None)
+    ?(mentioned : (TypeVarId.Set.t * TraitClauseId.Set.t) option = None)
+    (origin : generic_origin) (generics : generic_params)
+    (explicit : explicit_info option) (type_params : string list)
+    (cg_params : string list) (trait_clauses : string list) : unit =
   let all_params = List.concat [ type_params; cg_params; trait_clauses ] in
+  let wildcard (expl : explicit) (is_mentioned : bool) (name : string) =
+    if backend () = Lean && expl = Explicit && not is_mentioned then "_"
+    else name
+  in
+
   (* HOL4 doesn't support const generics *)
   [%cassert] span
     (cg_params = [] || backend () <> HOL4)
@@ -1514,6 +1543,12 @@ let extract_generic_params (span : Meta.span) (ctx : extraction_ctx)
           (* ( *)
           left_bracket expl;
           let n = ctx_get_local_trait_clause span origin clause.clause_id ctx in
+          let n =
+            match mentioned with
+            | Some (_, clauses) ->
+                wildcard expl (TraitClauseId.Set.mem clause.clause_id clauses) n
+            | None -> n
+          in
           print_implicit_symbol expl;
           F.pp_print_string fmt n;
           F.pp_print_space fmt ();
@@ -1540,6 +1575,16 @@ let extract_generic_params (span : Meta.span) (ctx : extraction_ctx)
             List.combine explicit.explicit_const_generics
               generics.const_generics,
             List.map (fun x -> (Explicit, x)) generics.trait_clauses )
+    in
+    let type_params =
+      match mentioned with
+      | Some (types, _)
+        when List.length type_params = List.length generics.types ->
+          List.map2
+            (fun (param : type_param) (expl, name) ->
+              (expl, wildcard expl (TypeVarId.Set.mem param.index types) name))
+            generics.types type_params
+      | _ -> type_params
     in
     print_generics type_params const_generics trait_clauses
   end
@@ -1716,8 +1761,28 @@ let extract_type_decl_gen (ctx : extraction_ctx) (fmt : F.formatter)
     "Constant generics and type definitions with trait clauses are not \
      supported yet when generating code for HOL4";
   (* Print the generic parameters *)
+  let mentioned =
+    let fields =
+      match def.kind with
+      | Struct fields -> fields
+      | Enum variants -> List.concat_map (fun (v : variant) -> v.fields) variants
+      | Opaque -> []
+    in
+    match def.kind with
+    | Opaque -> None
+    | _ ->
+        Some
+          (mentioned_generics
+             ~tys:(List.map (fun (f : field) -> f.field_ty) fields)
+             ~args:
+               (List.map
+                  (fun (clause : trait_param) -> clause.generics)
+                  def.generics.trait_clauses)
+             ())
+  in
   extract_generic_params span ctx_body fmt type_decl_group Item ~use_forall
-    def.generics (Some def.explicit_info) type_params cg_params trait_clauses;
+    ~mentioned def.generics (Some def.explicit_info) type_params cg_params
+    trait_clauses;
   (* Print the "=" if we extract the body*)
   if extract_body then (
     F.pp_print_space fmt ();

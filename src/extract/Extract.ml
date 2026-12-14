@@ -2053,8 +2053,8 @@ and extract_StructUpdate (span : Meta.span) (ctx : extraction_ctx)
     print the input values for the decrease clause, we introduce bindings in the
     context (because we print patterns, not the variables). We should figure a
     cleaner way. *)
-let extract_fun_parameters (space : bool ref) (ctx : extraction_ctx)
-    (fmt : F.formatter) (def : fun_decl) :
+let extract_fun_parameters ~(unused_as_wildcard : bool) (space : bool ref)
+    (ctx : extraction_ctx) (fmt : F.formatter) (def : fun_decl) :
     extraction_ctx * extraction_ctx * (explicit * string) list =
   (* First, add the associated types and constants if the function is a method
      in a trait declaration.
@@ -2103,7 +2103,9 @@ let extract_fun_parameters (space : bool ref) (ctx : extraction_ctx)
         let used = texpr_get_fvars body.body in
         List.fold_left
           (fun ctx (lv : tpat) ->
-            let lv = lean_ignore_unused used lv in
+            let lv =
+              if unused_as_wildcard then lean_ignore_unused used lv else lv
+            in
             insert_req_space fmt space;
             (* Open a box for the input parameter *)
             F.pp_open_hovbox fmt 0;
@@ -2214,7 +2216,9 @@ let extract_template_fstar_decreases_clause (ctx : extraction_ctx)
   F.pp_print_space fmt ();
   (* Extract the parameters *)
   let space = ref true in
-  let _, _, _ = extract_fun_parameters space ctx fmt def in
+  let _, _, _ =
+    extract_fun_parameters ~unused_as_wildcard:false space ctx fmt def
+  in
   insert_req_space fmt space;
   F.pp_print_string fmt ":";
   (* Print the signature *)
@@ -2293,7 +2297,9 @@ let extract_template_lean_termination_and_decreasing (ctx : extraction_ctx)
   F.pp_print_space fmt ();
   (* Extract the parameters *)
   let space = ref true in
-  let _, ctx_body, _ = extract_fun_parameters space ctx fmt def in
+  let _, ctx_body, _ =
+    extract_fun_parameters ~unused_as_wildcard:false space ctx fmt def
+  in
   (* Print the ":=" *)
   F.pp_print_space fmt ();
   F.pp_print_string fmt ":=";
@@ -2575,7 +2581,16 @@ let extract_fun_decl_gen emission (ctx : extraction_ctx) (fmt : F.formatter)
   (* Open a box for "(PARAMS) :" *)
   F.pp_open_hovbox fmt 0;
   let space = ref true in
-  let ctx, ctx_body, all_params = extract_fun_parameters space ctx fmt def in
+  (* A wrapper passes every parameter on to the fixpoint projection: it keeps
+     all their binders *)
+  let unused_as_wildcard =
+    match emission with
+    | Direct | OpenBody _ -> true
+    | Wrapper _ -> false
+  in
+  let ctx, ctx_body, all_params =
+    extract_fun_parameters ~unused_as_wildcard space ctx fmt def
+  in
   (* A pattern variable in a Lean definition can resolve to the enclosing
      structure's constructor. Keep the public signature and reserve that
      constructor name when allocating locals in the body. *)
@@ -2947,7 +2962,7 @@ let extract_fun_decl_lean_sealed (ctx : extraction_ctx) (fmt : F.formatter)
   F.pp_set_margin pfmt 100000;
   let space = ref false in
   let ctx_gen, ctx_body, all_params =
-    extract_fun_parameters space ctx pfmt def
+    extract_fun_parameters ~unused_as_wildcard:false space ctx pfmt def
   in
   F.pp_print_flush pfmt ();
   let binders_str = collapse_ws (Buffer.contents pbuf) in

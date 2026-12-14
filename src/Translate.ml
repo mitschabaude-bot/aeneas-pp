@@ -1824,6 +1824,7 @@ let extract_translated_crate (filename : string) (dest_dir : string)
       ExtractBase.crate;
       trans_ctx;
       names_maps;
+      lean_shadowed_namespaces = Collections.StringSet.empty;
       indent_incr = 2;
       use_dep_ite =
         Config.backend () = Lean && !Config.extract_decreases_clauses;

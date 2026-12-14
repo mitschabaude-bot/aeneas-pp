@@ -1223,34 +1223,16 @@ let extract_type_decl_struct_body (ctx : extraction_ctx) (fmt : F.formatter)
         let earlier =
           List.filteri (fun i _ -> i < FieldId.to_int field_id) field_names
         in
-        let print_ty fmt =
-          extract_ty def.item_meta.span ctx fmt type_decl_group ~inside:false
-            f.field_ty
+        let ctx =
+          {
+            ctx with
+            lean_shadowed_namespaces =
+              StringSet.union ctx.lean_shadowed_namespaces
+                (StringSet.of_list earlier);
+          }
         in
-        (* The type on one line, to search for references to earlier fields *)
-        let ty =
-          let buf = Buffer.create 64 in
-          let line = F.formatter_of_buffer buf in
-          F.pp_set_geometry line ~max_indent:999_999 ~margin:1_000_000;
-          print_ty line;
-          F.pp_print_flush line ();
-          Buffer.contents buf
-        in
-        let root =
-          match !Config.namespace with
-          | Some namespace -> namespace
-          | None -> ctx.crate.name
-        in
-        let qualify ty name =
-          Str.global_replace
-            (Str.regexp ("\\(^\\|[^A-Za-z0-9_.]\\)" ^ Str.quote name ^ "\\."))
-            ("\\1" ^ root ^ "." ^ name ^ ".")
-            ty
-        in
-        let qualified = List.fold_left qualify ty earlier in
-        if backend () = Lean && qualified <> ty then
-          F.pp_print_string fmt qualified
-        else print_ty fmt;
+        extract_ty def.item_meta.span ctx fmt type_decl_group ~inside:false
+          f.field_ty;
         if backend () <> Lean then F.pp_print_string fmt ";";
         (* Close the box for the field *)
         F.pp_close_box fmt ()

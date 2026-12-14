@@ -618,6 +618,10 @@ type extraction_ctx = {
   crate : A.crate;
   trans_ctx : trans_ctx;
   names_maps : names_maps;
+  lean_shadowed_namespaces : StringSet.t;
+      (** For Lean: the namespaces which a local name (an earlier field of the
+          structure being printed) shadows. References into them are
+          qualified from the root namespace. *)
   indent_incr : int;
       (** The indent increment we insert whenever we need to indent more *)
   use_dep_ite : bool;
@@ -912,6 +916,19 @@ let ctx_get ?(qualified : bool = false) (span : Meta.span option) (id : id)
       | VariantId (TBuiltin TLoopResult, _) -> "_root_.Aeneas.Std.ControlFlow." ^ name
       | _ -> name
     else name
+  in
+  let name =
+    match String.split_on_char '.' name with
+    | first :: _ :: _
+      when backend () = Lean && (not qualified)
+           && StringSet.mem first ctx.lean_shadowed_namespaces ->
+        let root =
+          match !Config.namespace with
+          | Some namespace -> namespace
+          | None -> ctx.crate.name
+        in
+        root ^ "." ^ name
+    | _ -> name
   in
   escape_name ~qualified name
 

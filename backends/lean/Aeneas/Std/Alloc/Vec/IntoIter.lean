@@ -35,6 +35,25 @@ impl_def core.iter.traits.iterator.IteratorVecIntoIter (T : Type _) :
 }
 
 @[expose, rust_fun
+  "alloc::vec::into_iter::{core::iter::traits::double_ended::DoubleEndedIterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>}::next_back"
+  (keepParams := [true, false])]
+def alloc.vec.into_iter.DoubleEndedIteratorIntoIter.next_back {T : Type _}
+    (it : alloc.vec.into_iter.IntoIter T) :
+  Result ((Option T) × (alloc.vec.into_iter.IntoIter T)) :=
+  match it.val.reverse with
+  | [] => ok (none, it)
+  | hd :: tl => ok (some hd, .from tl.reverse (by grind))
+
+@[expose, reducible, rust_trait_impl
+  "core::iter::traits::double_ended::DoubleEndedIterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>"
+  (keepParams := [true, false])]
+def core.iter.traits.double_ended.DoubleEndedIteratorVecIntoIter (T : Type _) :
+  core.iter.traits.double_ended.DoubleEndedIterator (alloc.vec.into_iter.IntoIter T) T := {
+  iteratorInst := core.iter.traits.iterator.IteratorVecIntoIter T
+  next_back := alloc.vec.into_iter.DoubleEndedIteratorIntoIter.next_back
+}
+
+@[expose, rust_fun
   "alloc::vec::{core::iter::traits::collect::IntoIterator<alloc::vec::Vec<@T>, @T, alloc::vec::into_iter::IntoIter<@T, @A>>}::into_iter"
   (keepParams := [true, false])]
 def alloc.vec.IntoIteratorVec.into_iter {T : Type _} (v: alloc.vec.Vec T) : Result (alloc.vec.into_iter.IntoIter T) := ok v

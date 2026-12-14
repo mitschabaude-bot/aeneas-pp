@@ -410,7 +410,7 @@ def alloc.vec.Vec.deref {T : Type _} (v : alloc.vec.Vec T) : Slice T :=
   .from v.val v.property
 
 @[expose, reducible, rust_trait_impl "core::ops::deref::Deref<alloc::vec::Vec<@T>, [@T]>" (keepParams := [true, false])]
-def core.ops.deref.DerefVec {T : Type _} : core.ops.deref.Deref (alloc.vec.Vec T) (Slice T) := {
+def core.ops.deref.DerefVec (T : Type _) : core.ops.deref.Deref (alloc.vec.Vec T) (Slice T) := {
   deref := fun v => ok (alloc.vec.Vec.deref v)
 }
 
@@ -423,7 +423,7 @@ def alloc.vec.Vec.deref_mut {T : Type _} (v :  alloc.vec.Vec T) :
 @[expose, reducible, rust_trait_impl "core::ops::deref::DerefMut<alloc::vec::Vec<@T>, [@T]>" (keepParams := [true, false])]
 def core.ops.deref.DerefMutVec {T : Type _} :
   core.ops.deref.DerefMut (alloc.vec.Vec T) (Slice T):= {
-  derefInst := core.ops.deref.DerefVec
+  derefInst := core.ops.deref.DerefVec T
   deref_mut v := ok (alloc.vec.Vec.deref_mut v)
 }
 

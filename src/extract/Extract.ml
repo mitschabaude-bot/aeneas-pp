@@ -2966,6 +2966,7 @@ let extract_trait_decl_register_parent_clause_names (ctx : extraction_ctx)
   let clause_names =
     match builtin_info with
     | None ->
+        let seen = Hashtbl.create 8 in
         List.map
           (fun (c : trait_param) ->
             let name = ctx_compute_trait_parent_clause_name ctx trait_decl c in
@@ -2973,6 +2974,15 @@ let extract_trait_decl_register_parent_clause_names (ctx : extraction_ctx)
             let name =
               if !record_fields_short_names then name
               else ctx_compute_trait_decl_name ctx trait_decl ^ name
+            in
+            let name =
+              match Hashtbl.find_opt seen name with
+              | None ->
+                  Hashtbl.add seen name 1;
+                  name
+              | Some k ->
+                  Hashtbl.replace seen name (k + 1);
+                  name ^ string_of_int k
             in
             (c.clause_id, name))
           trait_decl.parent_clauses

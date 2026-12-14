@@ -1316,6 +1316,11 @@ let lean_builtin_funs =
       "core::slice::iter::{core::iter::traits::double_ended::DoubleEndedIterator<core::slice::iter::Iter<'a, \
        @T>, &'_ @T>}::next_back"
       "core.slice.iter.IteratorSliceIter.next_back";
+    (* file: "Aeneas/Std/Alloc/Vec/IntoIter.lean", line: 37 *)
+    mk_fun
+      "alloc::vec::into_iter::{core::iter::traits::double_ended::DoubleEndedIterator<alloc::vec::into_iter::IntoIter<@T,        @A>, @T>}::next_back"
+      "alloc.vec.into_iter.DoubleEndedIteratorIntoIter.next_back"
+      ~keep_params:(Some [ true; false ]);
     (* file: "Aeneas/Std/SliceIter.lean", line: 181 *)
     mk_fun
       "core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::ChunksExact<'a, \
@@ -1778,6 +1783,11 @@ let lean_builtin_trait_impls =
       "core::iter::traits::iterator::Iterator<alloc::vec::into_iter::IntoIter<@T, \
        @A>, @T>"
       "core.iter.traits.iterator.IteratorVecIntoIter"
+      ~keep_params:(Some [ true; false ]);
+    (* file: "Aeneas/Std/Alloc/Vec/IntoIter.lean", line: 47 *)
+    mk_trait_impl
+      "core::iter::traits::double_ended::DoubleEndedIterator<alloc::vec::into_iter::IntoIter<@T,        @A>, @T>"
+      "core.iter.traits.double_ended.DoubleEndedIteratorVecIntoIter"
       ~keep_params:(Some [ true; false ]);
     (* file: "Aeneas/Std/Core/Iter.lean", line: 548 *)
     mk_trait_impl

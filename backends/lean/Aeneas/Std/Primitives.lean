@@ -491,9 +491,9 @@ instance SubtypeLawfulBEq [BEq α] (p : α → Prop) [LawfulBEq α] : LawfulBEq 
 # Dyn
 -/
 
-structure Dyn (Trait : Type u → Type v) where
+structure Dyn (Trait : Type → Type) where
   /-- The type Self -/
-  self : Type u
+  self : Type
   /-- The trait instance -/
   inst : Trait self
   /-- The value itself -/

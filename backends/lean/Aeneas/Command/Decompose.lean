@@ -102,6 +102,9 @@ Navigate past all consecutive let/bind bindings to the terminal expression,
 then apply `inner` to it. Equivalent to `letAt N` where N is the number of
 bindings, but without needing to know N in advance.
 
+`letAt` and `afterLets` count a pure tuple destructuring `let (a, b) := t` as one
+binding whose value is `t`; `letRange` stops at it.
+
 ```
 def f (x : U32) : Result U32 := do
   let a ← x + 1#u32
@@ -1230,7 +1233,8 @@ meta def modifyAppArg (e : Expr) (idx : Nat) (action : Expr → DecomposeM Expr)
 -- ============================================================================
 
 /-- Navigate to the value of the `idx`-th binding and apply `action` to it.
-    Returns the modified full expression.
+    Returns the modified full expression. A tuple destructuring `let (a, b) := t`
+    (`Std.uncurry f t`) is a binding whose value is `t`.
     When `idx == 0`: if the expression is a let or bind, operates on the bound
     expression; otherwise operates on the full expression (the "terminal"). -/
 meta partial def modifyBindingValue (e : Expr) (idx : Nat)
@@ -1242,6 +1246,8 @@ meta partial def modifyBindingValue (e : Expr) (idx : Nat)
       let value' ← action value
       return .letE name type value' body nonDep
     | _ =>
+      if e.isAppOfArity ``_root_.Aeneas.Std.uncurry 5 then
+        return mkApp e.appFn! (← action e.appArg!)
       match matchBind? e with
       | some (_, computation, continuation) =>
         let computation' ← action computation
@@ -1258,6 +1264,8 @@ meta partial def modifyBindingValue (e : Expr) (idx : Nat)
         let modifiedBody ← modifyBindingValue body' (idx - 1) action
         mkLetFVars #[fvar] modifiedBody
     | _ =>
+      if e.isAppOfArity ``_root_.Aeneas.Std.uncurry 5 then
+        return mkApp (← openBindCont e.appFn! (idx - 1) action) e.appArg!
       match matchBind? e with
       | some (_, computation, continuation) =>
         -- Open the continuation, handling Std.uncurry for tuple-destructuring binds
@@ -1313,8 +1321,9 @@ where
 -- Navigate past all bindings to the terminal expression
 -- ============================================================================
 
-/-- Navigate past all let/bind bindings to the terminal expression and apply
-    `action` to it. Returns the modified full expression. -/
+/-- Navigate past all let/bind bindings, including tuple destructurings
+    `let (a, b) := t`, to the terminal expression and apply `action` to it.
+    Returns the modified full expression. -/
 meta partial def modifyAfterLets (e : Expr) (action : Expr → DecomposeM Expr) : DecomposeM Expr := do
   match e with
   | .letE name type value body _nonDep =>
@@ -1323,6 +1332,8 @@ meta partial def modifyAfterLets (e : Expr) (action : Expr → DecomposeM Expr) 
       let modifiedBody ← modifyAfterLets body' action
       mkLetFVars #[fvar] modifiedBody
   | _ =>
+    if e.isAppOfArity ``_root_.Aeneas.Std.uncurry 5 then
+      return mkApp (← openBindContAfterLets e.appFn! action) e.appArg!
     match matchBind? e with
     | some (_, computation, continuation) =>
       let newCont ← openBindContAfterLets continuation action

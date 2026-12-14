@@ -467,6 +467,8 @@ let () =
     (Option.is_some !subdir) "-subdir";
   check_arg_implies (Option.is_some !lean_factor_mutual) "-lean-factor-mutual"
     !split_files "-split-files";
+  check_arg_not (Option.is_some !lean_factor_mutual) "-lean-factor-mutual"
+    !all_computable "-all-computable";
   if Option.is_some !lean_factor_mutual && backend () <> Lean then
     fail_with_error "The -lean-factor-mutual option is valid only for the Lean backend";
   if !lean_gen_lakefile && not (backend () = Lean) then

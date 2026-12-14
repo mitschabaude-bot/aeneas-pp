@@ -2337,7 +2337,7 @@ let extract_fun_comment (ctx : extraction_ctx) (fmt : F.formatter)
 type recursive_emission =
   | Direct
   | OpenBody of (int * fun_decl) list
-  | Wrapper of (int * fun_decl) list
+  | Wrapper of string * int
 
 let member_name ctx (d : fun_decl) suffix =
   let id = FunId (FromLlbc (Pure.FunId d.def_id, d.loop_id)) in
@@ -2472,7 +2472,11 @@ let extract_fun_decl_gen emission (ctx : extraction_ctx) (fmt : F.formatter)
       [ "trait_default" ]
     else []
   in
-  let attributes = rust_attributes @ reduc_attribute @ trait_default in
+  let reduction = match emission with
+    | Wrapper _ -> [ "irreducible" ]
+    | Direct | OpenBody _ -> reduc_attribute
+  in
+  let attributes = rust_attributes @ reduction @ trait_default in
   if (match emission with OpenBody _ -> false | _ -> true) then
     extract_attributes span ctx fmt def.item_meta.name None attributes "rust_fun"
     []
@@ -2649,10 +2653,9 @@ let extract_fun_decl_gen emission (ctx : extraction_ctx) (fmt : F.formatter)
        | Direct | OpenBody _ ->
            ignore (extract_texpr span ctx_body fmt ~inside:false
              ~inside_do:true (Option.get def.body).body)
-       | Wrapper callees ->
-           F.pp_print_string fmt (member_name ctx def "_open");
+       | Wrapper (pack, i) ->
+           F.fprintf fmt "(aeneas_proj%% %s %d)" pack i;
            let arg name = F.pp_print_space fmt (); F.pp_print_string fmt name in
-           List.iter (fun (_, d) -> arg (member_name ctx d "")) callees;
            List.iter (fun (pat : tpat) ->
              match pat.pat with
              | PIgnored when ty_is_unit pat.ty -> arg "()"
@@ -2750,8 +2753,7 @@ let extract_fun_decl_gen emission (ctx : extraction_ctx) (fmt : F.formatter)
       F.pp_print_string fmt qualif)
     (fun_decl_kind_to_post_qualif kind);
   (match emission with
-   | Wrapper _ ->
-       F.pp_print_string fmt (" monotonicity by kernel_monotonicity_using " ^ member_name ctx def "_open_mono")
+   | Wrapper _ -> ()
    | Direct when kind = SingleRec && Option.is_some !lean_factor_mutual ->
        F.pp_print_string fmt " monotonicity by kernel_monotonicity"
    | Direct | OpenBody _ -> ());

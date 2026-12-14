@@ -614,10 +614,6 @@ let filter_trait_impl_methods = ref false
 (** Do not attempt to extract loops to recursive functions *)
 let no_recursive_loops = ref false
 
-(** This is for Lean: the value we should initialize `maxHeartBeats` to at the
-    top of the generated files *)
-let max_heartbeats = ref 1000000
-
 (** This is for Lean: the value we should initialize `maxRecDepth` to at the top
     of the generated files *)
 let max_recdepth = ref 2048

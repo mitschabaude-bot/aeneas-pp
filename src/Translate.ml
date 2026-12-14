@@ -1567,24 +1567,6 @@ let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
         Printf.fprintf out "@[expose] public section\n";
       (* Always open the Primitives namespace *)
       Printf.fprintf out "open Aeneas Aeneas.Std Result ControlFlow Error\n";
-      (* Silence the linters which would fire on generated code. *)
-      List.iter
-        (fun option -> Printf.fprintf out "set_option %s false\n" option)
-        [
-          "linter.dupNamespace";
-          "linter.hashCommand";
-          "linter.unusedVariables";
-          "linter.style.whitespace";
-          "linter.style.setOption";
-          "linter.style.longLine";
-          "linter.internalConstructors";
-        ];
-      (* Max heart beats *)
-      Printf.fprintf out
-        "\n\
-         /- You can set the `maxHeartbeats` value with the `-max-heartbeats` \
-         CLI option -/\n";
-      Printf.fprintf out "set_option maxHeartbeats %d\n" !Config.max_heartbeats;
       (* Max rec depth *)
       Printf.fprintf out
         "\n\

@@ -2339,8 +2339,13 @@ type recursive_emission =
   | OpenBody of (int * fun_decl) list
   | Wrapper of (int * fun_decl) list
 
-let member_name ctx (d : fun_decl) =
-  ctx_get_local_function d.item_meta.span d.def_id d.loop_id ctx
+let member_name ctx (d : fun_decl) suffix =
+  let id = FunId (FromLlbc (Pure.FunId d.def_id, d.loop_id)) in
+  let name = ctx_get_raw (Some d.item_meta.span) id ctx ^ suffix in
+  if suffix <> "" then
+    [%cassert] d.item_meta.span (not (StringSet.mem name ctx.names_maps.names_map.names_set))
+      ("Recursive helper name collision: " ^ name);
+  escape_name name
 
 (** A fixed parameter needs a compatible slot in every member. Compare only
     rigid heads, unfolding tuple-struct aliases. Unknown heads might match any
@@ -2385,8 +2390,8 @@ let can_open_group ctx (decls : fun_decl list) =
         not (List.exists (fun t -> possible (slot,t)) other)) inputs) slots) inputs
 
 let emit_recursion_metadata ctx fmt decls =
-  let names = List.map (member_name ctx) decls in
-  let helpers = List.map (fun name -> (name ^ "_open", `String name)) names in
+  let names = List.map (fun d -> member_name ctx d "") decls in
+  let helpers = List.map2 (fun d name -> (member_name ctx d "_open", `String name)) decls names in
   let metadata = `Assoc [
     ("open_helpers", `Assoc helpers);
     ("mutual_groups", `List [`List (List.map (fun name -> `String name) names)])] in
@@ -2506,17 +2511,16 @@ let extract_fun_decl_gen emission (ctx : extraction_ctx) (fmt : F.formatter)
       F.pp_print_string fmt qualif;
       F.pp_print_space fmt ()
   | None -> ());
-  F.pp_print_string fmt def_name;
-  let ctx = match emission with
+  let ctx =
+    match emission with
     | OpenBody callees ->
-        List.iter (fun suffix ->
-          let name = def_name ^ suffix in
-          [%cassert] span (not (StringSet.mem name ctx.names_maps.names_map.names_set))
-            ("Recursive helper name collision: " ^ name)) ["_open"; "_open_mono"];
-        F.pp_print_string fmt "_open";
+        F.pp_print_string fmt (member_name ctx def "_open");
         F.pp_print_space fmt ();
         open_parameters ctx fmt span callees
-    | Direct | Wrapper _ -> F.pp_print_space fmt (); ctx
+    | Direct | Wrapper _ ->
+        F.pp_print_string fmt def_name;
+        F.pp_print_space fmt ();
+        ctx
   in
   if use_forall then (
     F.pp_print_string fmt ":";
@@ -2645,9 +2649,9 @@ let extract_fun_decl_gen emission (ctx : extraction_ctx) (fmt : F.formatter)
            ignore (extract_texpr span ctx_body fmt ~inside:false
              ~inside_do:true (Option.get def.body).body)
        | Wrapper callees ->
-           F.pp_print_string fmt (def_name ^ "_open");
+           F.pp_print_string fmt (member_name ctx def "_open");
            let arg name = F.pp_print_space fmt (); F.pp_print_string fmt name in
-           List.iter (fun (_, d) -> arg (member_name ctx d)) callees;
+           List.iter (fun (_, d) -> arg (member_name ctx d "")) callees;
            List.iter (fun (pat : tpat) ->
              match pat.pat with
              | PIgnored when ty_is_unit pat.ty -> arg "()"
@@ -2746,7 +2750,7 @@ let extract_fun_decl_gen emission (ctx : extraction_ctx) (fmt : F.formatter)
     (fun_decl_kind_to_post_qualif kind);
   (match emission with
    | Wrapper _ ->
-       F.pp_print_string fmt (" monotonicity by kernel_monotonicity_using " ^ def_name ^ "_open_mono")
+       F.pp_print_string fmt (" monotonicity by kernel_monotonicity_using " ^ member_name ctx def "_open_mono")
    | Direct | OpenBody _ -> ());
   (* Close the outer box for the definition *)
   F.pp_close_box fmt ();

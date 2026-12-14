@@ -466,7 +466,9 @@ let () =
   check_arg_not !generate_lib_entry_point "-gen-lib-entry"
     (Option.is_some !subdir) "-subdir";
   check_arg_implies (Option.is_some !lean_factor_mutual) "-lean-factor-mutual"
-    (backend () = Lean && !split_files) "-backend lean -split-files";
+    !split_files "-split-files";
+  if Option.is_some !lean_factor_mutual && backend () <> Lean then
+    fail_with_error "The -lean-factor-mutual option is valid only for the Lean backend";
   if !lean_gen_lakefile && not (backend () = Lean) then
     fail_with_error
       "The -lean-default-lakefile option is valid only for the Lean backend";

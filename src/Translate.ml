@@ -889,7 +889,7 @@ let print_unclamped (fmt : Format.formatter) (print : Format.formatter -> unit)
 
     Rem.: this function doesn't check [config.extract_fun_decls]: it should have
     been checked by the caller. *)
-let export_functions_group_scc (fmt : Format.formatter) (config : gen_config)
+let export_functions_group_scc inline_impl_funs (fmt : Format.formatter) (config : gen_config)
     (ctx : gen_ctx) (is_rec : bool) (decls : Pure.fun_decl list) : unit =
   (* Utility to check whether a function has a decrease clause *)
   let has_decreases_clause (def : Pure.fun_decl) : bool =
@@ -919,6 +919,18 @@ let export_functions_group_scc (fmt : Format.formatter) (config : gen_config)
      the start/end decl group functions with the extract_fun_decl function?
   *)
   (* Filter the definitions - we generate a list of continuations *)
+  let factor =
+    Option.is_some !Config.lean_factor_mutual && is_mut_rec
+    && not config.extract_decreases_clauses
+    && Extract.can_open_group ctx decls
+  in
+  let indexed = List.mapi (fun i d -> (i,d)) decls in
+  let callees (def : Pure.fun_decl) =
+    let deps = ReorderDecls.compute_body_fun_deps inline_impl_funs (Option.get def.body).body in
+    List.filter (fun (_, (d : Pure.fun_decl)) ->
+      ReorderDecls.FunIdSet.mem {def_id=d.def_id; lp_id=d.loop_id} deps) indexed
+  in
+  let slots = if factor then Array.of_list (List.map callees decls) else [||] in
   let extract_defs =
     List.mapi
       (fun i (def : Pure.fun_decl) ->
@@ -950,7 +962,9 @@ let export_functions_group_scc (fmt : Format.formatter) (config : gen_config)
         then
           Some
             ( (fun fmt ->
-                Extract.extract_fun_decl ctx fmt kind has_decr_clause def),
+                if factor then
+                  Extract.extract_fun_decl_gen (Wrapper slots.(i)) ctx fmt kind false def
+                else Extract.extract_fun_decl ctx fmt kind has_decr_clause def),
               def )
         else None)
       decls
@@ -964,6 +978,13 @@ let export_functions_group_scc (fmt : Format.formatter) (config : gen_config)
     ctx.extracted_opaque := contains_opaque || !(ctx.extracted_opaque);
 
     print_unclamped fmt (fun fmt ->
+        if factor then (
+          Extract.emit_recursion_metadata ctx fmt decls;
+          List.iteri (fun i def ->
+            Extract.extract_fun_decl_gen (OpenBody slots.(i)) ctx fmt SingleNonRec false def) decls;
+          List.iteri (fun i def ->
+            Format.fprintf fmt "@,derive_open_mono %s_open %d@,"
+              (Extract.member_name ctx def) (List.length slots.(i))) decls);
         Extract.start_fun_decl_group ctx fmt is_rec decls;
         List.iter (fun (extract, _) -> extract fmt) extract_defs;
         Extract.end_fun_decl_group fmt is_rec decls;
@@ -1048,7 +1069,7 @@ let export_fun_decls_scc (fmt : Format.formatter) (config : gen_config)
     (* Extract the subgroups *)
     List.iter
       (fun (is_rec, decls) ->
-        export_functions_group_scc fmt config ctx is_rec decls)
+        export_functions_group_scc inline_impl_funs fmt config ctx is_rec decls)
       subgroups
 
 (** Export a group of function declarations.
@@ -2342,7 +2363,8 @@ let extract_translated_crate (filename : string) (dest_dir : string)
          custom_msg = ": function definitions";
          custom_imports = [];
          custom_includes =
-           [ types_module ] @ opaque_funs_module @ clauses_module;
+           [ types_module ] @ opaque_funs_module @ clauses_module
+           @ Option.to_list !Config.lean_factor_mutual;
          noncomputable = has_opaque && not !Config.all_computable;
        }
      in

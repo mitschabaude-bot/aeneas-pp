@@ -2333,13 +2333,99 @@ let extract_fun_comment (ctx : extraction_ctx) (fmt : F.formatter)
   extract_comment_with_span ctx fmt comment name
     ~public:def.item_meta.attr_info.public def.item_meta.span
 
+type recursive_emission =
+  | Direct
+  | OpenBody of (int * fun_decl) list
+  | Wrapper of (int * fun_decl) list
+
+let member_name ctx (d : fun_decl) =
+  ctx_get_local_function d.item_meta.span d.def_id d.loop_id ctx
+
+(** A fixed parameter needs a compatible slot in every member. Compare only
+    rigid heads, unfolding tuple-struct aliases. Unknown heads might match any
+    slot. Polymorphic groups retain Lean's ordinary fixed-parameter analysis. *)
+let can_open_group ctx (decls : fun_decl list) =
+  let rec head = function
+    | TLiteral _ -> Some `Literal
+    | TArrow _ -> Some `Arrow
+    | TAdt (TTuple, args) -> tuple args.types
+    | TAdt (TAdtId id, _) -> (
+        match TypeDeclId.Map.find_opt id ctx.trans_types with
+        | Some { builtin_info = None; kind = Struct fields; _ }
+          when TypesUtils.type_decl_from_decl_id_is_tuple_struct
+                 ctx.trans_ctx.type_ctx.type_infos id ->
+            tuple (List.map (fun field -> field.field_ty) fields)
+        | Some { builtin_info = None; kind = (Struct _ | Enum _); _ } ->
+            Some (`Nominal id)
+        | _ -> None)
+    | _ -> None
+  and tuple = function
+    | [] -> Some `Unit
+    | [ty] -> head ty
+    | _ -> Some `Product
+  in
+  let possible = function
+    | Some a, Some b -> a = b
+    | _ -> true
+  in
+  let inputs = List.map (fun (d : fun_decl) -> List.map head d.signature.inputs) decls in
+  List.for_all (fun (d : fun_decl) ->
+    d.signature.generics = empty_generic_params &&
+    match d.body with
+    | None -> false
+    | Some body -> List.for_all (fun (p : tpat) ->
+        match p.pat with
+        | PBound _ -> true
+        | PIgnored -> ty_is_unit p.ty
+        | _ -> false) body.inputs) decls
+  && List.exists (fun slots ->
+    List.for_all (fun slot ->
+      List.exists (fun other ->
+        not (List.exists (fun t -> possible (slot,t)) other)) inputs) slots) inputs
+
+let emit_recursion_metadata ctx fmt decls =
+  let names = List.map (member_name ctx) decls in
+  let helpers = List.map (fun name -> (name ^ "_open", `String name)) names in
+  let metadata = `Assoc [
+    ("open_helpers", `Assoc helpers);
+    ("mutual_groups", `List [`List (List.map (fun name -> `String name) names)])] in
+  F.fprintf fmt "@,-- aeneas-recursion %s@," (Yojson.Safe.to_string metadata)
+
+(** Use one slot for each distinct recursive callee, in declaration order.
+    Looking up the callee by id preserves every occurrence in the body. *)
+let open_parameters ctx fmt span callees =
+  let map = ctx.names_maps.names_map in
+  let map =
+    { map with
+      names_set = StringSet.add "mk" map.names_set;
+      id_to_name = map.id_to_name
+        |> IdMap.add (VariantId (TBuiltin TResult, result_fail_id)) "Result.fail"
+        |> IdMap.add (VariantId (TBuiltin TError, error_failure_id)) "Error.panic" }
+  in
+  let ctx = {ctx with names_maps = {ctx.names_maps with names_map = map}} in
+  List.fold_left (fun ctx (i, (callee : fun_decl)) ->
+    let name = basename_to_unique ctx ("rec" ^ string_of_int i) in
+    F.pp_open_hovbox fmt ctx.indent_incr;
+    F.pp_print_string fmt ("(" ^ name ^ " : ");
+    extract_ty span ctx fmt TypeDeclId.TreeSet.empty ~inside:false
+      (mk_arrows callee.signature.inputs callee.signature.output);
+    F.pp_print_string fmt ")";
+    F.pp_close_box fmt ();
+    F.pp_print_space fmt ();
+    let id = FunId (FromLlbc (Pure.FunId callee.def_id, callee.loop_id)) in
+    let map = ctx.names_maps.names_map in
+    let map = {map with id_to_name = IdMap.add id name map.id_to_name;
+      names_set = StringSet.add name map.names_set} in
+    {ctx with names_maps = {ctx.names_maps with names_map = map}}
+  ) ctx callees
+
 (** Extract a function declaration.
 
     This function is for all function declarations and all backends **at the
     exception** of opaque (builtin/declared) functions for HOL4.
 
     See {!extract_fun_decl}. *)
-let extract_fun_decl_gen (ctx : extraction_ctx) (fmt : F.formatter)
+let extract_fun_decl_gen emission (ctx : extraction_ctx) (fmt : F.formatter)
     (kind : decl_kind) (has_decreases_clause : bool) (def : fun_decl) : unit =
   [%sanity_check] def.item_meta.span (not def.is_global_decl_body);
   (* Retrieve the function name *)
@@ -2391,7 +2477,8 @@ let extract_fun_decl_gen (ctx : extraction_ctx) (fmt : F.formatter)
     else []
   in
   let attributes = rust_attributes @ reduc_attribute @ trait_default in
-  extract_attributes span ctx fmt def.item_meta.name None attributes "rust_fun"
+  if (match emission with OpenBody _ -> false | _ -> true) then
+    extract_attributes span ctx fmt def.item_meta.name None attributes "rust_fun"
     []
     ~is_external:(not def.item_meta.is_local);
   F.pp_open_vbox fmt ctx.indent_incr;
@@ -2419,7 +2506,17 @@ let extract_fun_decl_gen (ctx : extraction_ctx) (fmt : F.formatter)
       F.pp_print_space fmt ()
   | None -> ());
   F.pp_print_string fmt def_name;
-  F.pp_print_space fmt ();
+  let ctx = match emission with
+    | OpenBody callees ->
+        List.iter (fun suffix ->
+          let name = def_name ^ suffix in
+          [%cassert] span (not (StringSet.mem name ctx.names_maps.names_map.names_set))
+            ("Recursive helper name collision: " ^ name)) ["_open"; "_open_mono"];
+        F.pp_print_string fmt "_open";
+        F.pp_print_space fmt ();
+        open_parameters ctx fmt span callees
+    | Direct | Wrapper _ -> F.pp_print_space fmt (); ctx
+  in
   if use_forall then (
     F.pp_print_string fmt ":";
     F.pp_print_space fmt ();
@@ -2528,7 +2625,7 @@ let extract_fun_decl_gen (ctx : extraction_ctx) (fmt : F.formatter)
       match backend () with
       | FStar | HOL4 -> "="
       | Coq -> ":="
-      | Lean -> ":= do"
+      | Lean -> (match emission with Wrapper _ -> ":=" | _ -> ":= do")
     in
     F.pp_print_string fmt eq);
   (* Close the box for "(PARAMS) : EFFECT =" *)
@@ -2542,10 +2639,20 @@ let extract_fun_decl_gen (ctx : extraction_ctx) (fmt : F.formatter)
     (* Extract the body *)
     let _ =
       F.pp_open_hovbox fmt ctx.indent_incr;
-      let _ =
-        extract_texpr def.item_meta.span ctx_body fmt ~inside:false
-          ~inside_do:true (Option.get def.body).body
-      in
+      (match emission with
+       | Direct | OpenBody _ ->
+           ignore (extract_texpr span ctx_body fmt ~inside:false
+             ~inside_do:true (Option.get def.body).body)
+       | Wrapper callees ->
+           F.pp_print_string fmt (def_name ^ "_open");
+           let arg name = F.pp_print_space fmt (); F.pp_print_string fmt name in
+           List.iter (fun (_, d) -> arg (member_name ctx d)) callees;
+           List.iter (fun (pat : tpat) ->
+             match pat.pat with
+             | PIgnored when ty_is_unit pat.ty -> arg "()"
+             | _ ->
+                 let v = [%add_loc] as_pat_open_fvar_id span pat in
+                 arg (ctx_get_var span v ctx_body)) (Option.get def.body).inputs);
       F.pp_close_box fmt ()
     in
     (* Close the box for the body *)
@@ -2636,6 +2743,10 @@ let extract_fun_decl_gen (ctx : extraction_ctx) (fmt : F.formatter)
       F.pp_print_space fmt ();
       F.pp_print_string fmt qualif)
     (fun_decl_kind_to_post_qualif kind);
+  (match emission with
+   | Wrapper _ ->
+       F.pp_print_string fmt (" monotonicity by kernel_monotonicity_using " ^ def_name ^ "_open_mono")
+   | Direct | OpenBody _ -> ());
   (* Close the outer box for the definition *)
   F.pp_close_box fmt ();
   (* Add breaks to insert new lines between definitions *)
@@ -2716,7 +2827,7 @@ let extract_fun_decl (ctx : extraction_ctx) (fmt : F.formatter)
   (* We treat HOL4 opaque functions in a specific manner *)
   if backend () = HOL4 && Option.is_none def.body then
     extract_fun_decl_hol4_opaque ctx fmt def
-  else extract_fun_decl_gen ctx fmt kind has_decreases_clause def
+  else extract_fun_decl_gen Direct ctx fmt kind has_decreases_clause def
 
 (** Extract a global declaration body of the shape "QUALIF NAME : TYPE = BODY"
     with a custom body extractor.

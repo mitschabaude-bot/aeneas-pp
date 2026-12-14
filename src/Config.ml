@@ -259,6 +259,9 @@ let extract_template_decreases_clauses = ref true
     Pass `-use-lean-modules false` to emit non-module Lean files. *)
 let use_lean_modules = ref true
 
+(** Module supplying the open-body monotonicity command and tactic. *)
+let lean_factor_mutual : string option ref = ref None
+
 (** {1 Micro passes} *)
 
 (** Some provers like F* and Coq don't support the decomposition of return

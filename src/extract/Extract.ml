@@ -784,6 +784,22 @@ let lean_binder_needs_type (x : tpat) (body : texpr) : bool =
       with Utils.Found -> true)
   | _ -> false
 
+(** In Lean, a variable of a binder pattern which the body doesn't mention is
+    bound as [_] *)
+let rec lean_ignore_unused (used : FVarId.Set.t) (x : tpat) : tpat =
+  if backend () <> Lean then x
+  else
+    match x.pat with
+    | POpen (v, _) when not (FVarId.Set.mem v.id used) -> { x with pat = PIgnored }
+    | PAdt adt ->
+        {
+          x with
+          pat =
+            PAdt
+              { adt with fields = List.map (lean_ignore_unused used) adt.fields };
+        }
+    | _ -> x
+
 (** The annotation of the type of a sum bound by a let-binding in Lean (see
     {!extract_lets}): the parts of the type which every value the bound
     expression delivers there determines are left to Lean ([_]). *)
@@ -1495,12 +1511,13 @@ and extract_Lambda (span : Meta.span) (ctx : extraction_ctx) (fmt : F.formatter)
     | Lean -> lean_binder_needs_type x e
     | _ -> false
   in
+  let used = texpr_get_fvars e in
   let ctx =
     List.fold_left
       (fun ctx x ->
         F.pp_print_space fmt ();
         extract_tpat span ctx fmt ~is_let:true ~inside:true
-          ~with_type:(with_type x) x)
+          ~with_type:(with_type x) (lean_ignore_unused used x))
       ctx xl
   in
   F.pp_print_space fmt ();
@@ -1897,7 +1914,19 @@ and extract_StructUpdate (span : Meta.span) (ctx : extraction_ctx)
     *)
     match supd.struct_id with
     | TAdtId _ ->
+        (* In Lean, an update of a generic structure in argument position names
+           its type: the expected type there may leave the generics unknown,
+           and the update does not take them from the updated value *)
+        let annotate =
+          backend () = Lean && inside && supd.init <> None
+          &&
+          match ty with
+          | TAdt (_, generics) ->
+              generics.types <> [] || generics.const_generics <> []
+          | _ -> false
+        in
         F.pp_open_hvbox fmt 0;
+        if annotate then F.pp_print_string fmt "(";
         F.pp_open_hvbox fmt ctx.indent_incr;
         (* Inner/outer brackets: there are several syntaxes for the field updates.
 
@@ -1994,6 +2023,12 @@ and extract_StructUpdate (span : Meta.span) (ctx : extraction_ctx)
         if need_paren then F.pp_print_string fmt ")";
         F.pp_close_box fmt ();
         print_bracket false orb;
+        if annotate then (
+          F.pp_print_space fmt ();
+          F.pp_print_string fmt ":";
+          F.pp_print_space fmt ();
+          extract_ty span ctx fmt TypeDeclId.TreeSet.empty ~inside:false ty;
+          F.pp_print_string fmt ")");
         F.pp_close_box fmt ()
     | TBuiltin TArray ->
         let ty =
@@ -2052,8 +2087,10 @@ let extract_fun_parameters (space : bool ref) (ctx : extraction_ctx)
     match def.body with
     | None -> ctx
     | Some body ->
+        let used = texpr_get_fvars body.body in
         List.fold_left
           (fun ctx (lv : tpat) ->
+            let lv = lean_ignore_unused used lv in
             insert_req_space fmt space;
             (* Open a box for the input parameter *)
             F.pp_open_hovbox fmt 0;

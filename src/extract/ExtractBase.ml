@@ -844,6 +844,37 @@ let escape_name ?(qualified : bool = false) (name : string) : string =
       String.concat "." (List.map escape_part parts)
   | FStar | Coq | HOL4 -> name
 
+(** Lean's [dupNamespace] linter rejects a declaration name in which a component
+    occurs twice. A component of a declared name which occurs earlier in the name,
+    or in the root namespace, gets primes until it is fresh (Rust identifiers
+    contain no primes). The renaming of a name extends the renaming of its
+    prefixes. *)
+let lean_decl_name (name : string) : string =
+  if backend () <> Lean then name
+  else
+    let namespace =
+      match !Config.namespace with
+      | Some ns -> String.split_on_char '.' ns
+      | None -> []
+    in
+    let rec fresh seen p = if List.mem p seen then fresh seen (p ^ "'") else p in
+    let rec rename seen parts =
+      match parts with
+      | [] -> []
+      | p :: parts ->
+          let p = fresh seen p in
+          p :: rename (p :: seen) parts
+    in
+    String.concat "." (rename namespace (String.split_on_char '.' name))
+
+(** The Lean name of the item [item] (a field or a method) of the declaration
+    [decl] (see {!lean_decl_name}) *)
+let lean_item_name (decl : string) (item : string) : string =
+  if backend () <> Lean then item
+  else
+    Collections.List.last
+      (String.split_on_char '.' (lean_decl_name (decl ^ "." ^ item)))
+
 let ctx_add (span : Meta.span) (id : id) (name : string) (ctx : extraction_ctx)
     : extraction_ctx =
   let id_to_string (id : id) : string = id_to_string (Some span) id ctx in
@@ -2600,7 +2631,9 @@ let ctx_compute_global_name_no_suffix (item_meta : T.item_meta)
     their names registered through {!ctx_add_fun_decl}. *)
 let ctx_add_global_decl (def : global_decl) (ctx : extraction_ctx) :
     extraction_ctx =
-  let name = ctx_compute_global_name_no_suffix def.item_meta def.src ctx in
+  let name =
+    lean_decl_name (ctx_compute_global_name_no_suffix def.item_meta def.src ctx)
+  in
   ctx_add def.item_meta.span (GlobalId def.def_id) name ctx
 
 let ctx_compute_fun_name (def : fun_decl) (is_trait_decl_field : bool)
@@ -2702,7 +2735,7 @@ let ctx_add_fun_decl (def : fun_decl) (ctx : extraction_ctx) : extraction_ctx =
   else
     let def_id = def.def_id in
     (* Add the function name *)
-    let def_name = ctx_compute_fun_name def false ctx in
+    let def_name = lean_decl_name (ctx_compute_fun_name def false ctx) in
     let fun_id = (Pure.FunId def_id, def.loop_id) in
     ctx_add def.item_meta.span (FunId (FromLlbc fun_id)) def_name ctx
 

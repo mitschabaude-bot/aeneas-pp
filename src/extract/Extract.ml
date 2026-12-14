@@ -3445,7 +3445,7 @@ let extract_trait_decl_type_names (ctx : extraction_ctx)
 
 (** Similar to {!extract_trait_decl_register_names} *)
 let extract_trait_decl_method_names (ctx : extraction_ctx)
-    (trait_decl : trait_decl) (_trait_decl_name : string)
+    (trait_decl : trait_decl) (trait_decl_name : string)
     (builtin_info : Pure.builtin_trait_decl_info option) : extraction_ctx =
   [%ltrace trait_decl.name];
   let methods = trait_decl.methods in
@@ -3468,7 +3468,7 @@ let extract_trait_decl_method_names (ctx : extraction_ctx)
     in
     (* Add a prefix if necessary *)
     let name =
-      if !record_fields_short_names then name
+      if !record_fields_short_names then lean_item_name trait_decl_name name
       else ctx_compute_trait_decl_name ctx trait_decl ^ "_" ^ name
     in
     (None, name)
@@ -3532,7 +3532,7 @@ let extract_trait_decl_register_names (ctx : extraction_ctx)
     let trait_name, trait_constructor =
       match trait_decl.builtin_info with
       | None ->
-          ( ctx_compute_trait_decl_name ctx trait_decl,
+          ( lean_decl_name (ctx_compute_trait_decl_name ctx trait_decl),
             ctx_compute_trait_decl_constructor ctx trait_decl )
       | Some info -> (info.extract_name, info.constructor)
     in
@@ -3603,7 +3603,7 @@ let extract_trait_impl_register_names (ctx : extraction_ctx)
   (* Compute the name *)
   let name =
     match builtin_info with
-    | None -> ctx_compute_trait_impl_name ctx trait_impl
+    | None -> lean_decl_name (ctx_compute_trait_impl_name ctx trait_impl)
     | Some info -> info.extract_name
   in
   ctx_add trait_impl.item_meta.span (TraitImplId trait_impl.def_id) name ctx

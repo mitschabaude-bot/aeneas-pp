@@ -815,7 +815,7 @@ let extract_type_decl_register_names (ctx : extraction_ctx) (def : type_decl) :
   (* Compute and register the type decl name *)
   let def_name =
     match def.builtin_info with
-    | None -> ctx_compute_type_decl_name ctx def
+    | None -> lean_decl_name (ctx_compute_type_decl_name ctx def)
     | Some info -> info.extract_name
   in
   let ctx = ctx_add span (TypeId (TAdtId def.def_id)) def_name ctx in
@@ -845,8 +845,9 @@ let extract_type_decl_register_names (ctx : extraction_ctx) (def : type_decl) :
               FieldId.mapi
                 (fun fid (field : field) ->
                   ( fid,
-                    ctx_compute_field_name def field.field_attr_info ctx
-                      def.item_meta.name fid field.field_name ))
+                    lean_item_name def_name
+                      (ctx_compute_field_name def field.field_attr_info ctx
+                         def.item_meta.name fid field.field_name) ))
                 fields
             in
             let cons_name =
@@ -922,8 +923,7 @@ let extract_type_decl_register_names (ctx : extraction_ctx) (def : type_decl) :
                     (* Add the type name prefix for Lean *)
                     let name =
                       if Config.backend () = Lean then
-                        let type_name = ctx_compute_type_decl_name ctx def in
-                        type_name ^ "." ^ name
+                        def_name ^ "." ^ lean_item_name def_name name
                       else name
                     in
                     (variant_id, name))

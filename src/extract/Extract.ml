@@ -660,7 +660,8 @@ let extract_binop (span : Meta.span) (ctx : extraction_ctx)
         | Eq _ | Lt _ | Le _ | Ge _ | Gt _ -> true
         | _ -> false
       in
-      if decide then F.pp_print_string fmt "decide (";
+      (* Qualified: a method named [decide] would capture the bare name. *)
+      if decide then F.pp_print_string fmt "Decidable.decide (";
       extract_expr ~inside:true arg0;
       F.pp_print_space fmt ();
       F.pp_print_string fmt binop_str;

@@ -1195,6 +1195,17 @@ let extract_type_decl_struct_body (ctx : extraction_ctx) (fmt : F.formatter)
       (match backend () with
       | Coq | FStar | HOL4 -> F.pp_open_hvbox fmt 0
       | Lean -> F.pp_open_vbox fmt 0);
+      let field_names =
+        FieldId.mapi
+          (fun fid _ ->
+            ctx_get_field def.item_meta.span (TAdtId def.def_id) fid ctx)
+          fields
+      in
+      (* Lean names a structure's constructor [mk]: a field of that name needs
+         another constructor name *)
+      if backend () = Lean && List.mem "mk" field_names then (
+        F.pp_print_string fmt "make ::";
+        F.pp_print_space fmt ());
       (* Print the fields *)
       let print_field (field_id : FieldId.id) (f : field) : unit =
         let field_name =
@@ -1206,8 +1217,35 @@ let extract_type_decl_struct_body (ctx : extraction_ctx) (fmt : F.formatter)
         F.pp_print_space fmt ();
         F.pp_print_string fmt ":";
         F.pp_print_space fmt ();
-        extract_ty def.item_meta.span ctx fmt type_decl_group ~inside:false
-          f.field_ty;
+        (* In Lean, an earlier field shadows the namespace of the same name in
+           the types of later fields: those references are qualified from the
+           root namespace *)
+        let earlier =
+          List.filteri (fun i _ -> i < FieldId.to_int field_id) field_names
+        in
+        if backend () = Lean && earlier <> [] then (
+          let ty =
+            Format.asprintf "%a"
+              (fun fmt t ->
+                extract_ty def.item_meta.span ctx fmt type_decl_group
+                  ~inside:false t)
+              f.field_ty
+          in
+          let root =
+            match !Config.namespace with
+            | Some namespace -> namespace
+            | None -> ctx.crate.name
+          in
+          let qualify ty name =
+            Str.global_replace
+              (Str.regexp ("\\(^\\|[^A-Za-z0-9_.]\\)" ^ Str.quote name ^ "\\."))
+              ("\\1" ^ root ^ "." ^ name ^ ".")
+              ty
+          in
+          F.pp_print_string fmt (List.fold_left qualify ty earlier))
+        else
+          extract_ty def.item_meta.span ctx fmt type_decl_group ~inside:false
+            f.field_ty;
         if backend () <> Lean then F.pp_print_string fmt ";";
         (* Close the box for the field *)
         F.pp_close_box fmt ()

@@ -2473,8 +2473,8 @@ let extract_fun_decl_gen emission (ctx : extraction_ctx) (fmt : F.formatter)
     else []
   in
   let reduction = match emission with
-    | Wrapper _ -> [ "irreducible" ]
-    | Direct | OpenBody _ -> reduc_attribute
+    | Wrapper _ when not def.backend_attributes.reducible -> [ "irreducible" ]
+    | Wrapper _ | Direct | OpenBody _ -> reduc_attribute
   in
   let attributes = rust_attributes @ reduction @ trait_default in
   if (match emission with OpenBody _ -> false | _ -> true) then

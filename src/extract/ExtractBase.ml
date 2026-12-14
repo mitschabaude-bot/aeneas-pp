@@ -870,6 +870,9 @@ let ctx_get ?(qualified : bool = false) (span : Meta.span option) (id : id)
   let name =
     if backend () = Lean && StringSet.mem name ctx.names_maps.names_map.leaves then
       match id with
+      | FunId (Pure (Assert | ToResult | GetTarget | TargetFeatureEnabled)) ->
+          "_root_.Aeneas.Std." ^ name
+      | FunId (Pure Discriminant) -> "_root_.Aeneas.Std.Discriminant." ^ name
       | VariantId (TBuiltin TResult, _) -> "_root_.Aeneas.Std.Result." ^ name
       | VariantId (TBuiltin TError, _) -> "_root_.Aeneas.Std.Error." ^ name
       | VariantId (TBuiltin TLoopResult, _) -> "_root_.Aeneas.Std.ControlFlow." ^ name

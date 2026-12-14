@@ -3865,8 +3865,9 @@ let extract_trait_impl_method_items_aux (ctx : extraction_ctx)
         in
         F.pp_print_string fmt "fun s a => (";
         extract_fun ();
+        let ok = ctx_get_variant span (TBuiltin TResult) result_ok_id ctx in
         F.pp_print_string fmt
-          (" s a) >>= fun " ^ tuple components ^ " => ok (" ^ tuple others ^ ", "
+          (" s a) >>= fun " ^ tuple components ^ " => " ^ ok ^ " (" ^ tuple others ^ ", "
           ^ component receiver ^ ")")
   in
 
@@ -3921,7 +3922,7 @@ let extract_trait_impl_items (ctx : extraction_ctx) (fmt : F.formatter)
         if not global_decl.can_fail then (
           let ok =
             match backend () with
-            | Lean -> "ok"
+            | Lean -> ctx_get_variant span (TBuiltin TResult) result_ok_id ctx
             | _ -> "Ok"
           in
           F.pp_print_string fmt ok;

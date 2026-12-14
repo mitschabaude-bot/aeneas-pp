@@ -1401,8 +1401,8 @@ let insert_req_space (fmt : F.formatter) (space : bool ref) : unit =
 (** The type variables and trait clauses which the given types, expressions and
     generic arguments mention *)
 let mentioned_generics ?(tys : ty list = []) ?(exprs : texpr list = [])
-    ?(args : generic_args list = []) () : TypeVarId.Set.t * TraitClauseId.Set.t
-    =
+    ?(args : generic_args list = []) ?(trait_refs : trait_ref list = []) () :
+    TypeVarId.Set.t * TraitClauseId.Set.t =
   let types = ref TypeVarId.Set.empty in
   let clauses = ref TraitClauseId.Set.empty in
   let visitor =
@@ -1417,6 +1417,7 @@ let mentioned_generics ?(tys : ty list = []) ?(exprs : texpr list = [])
   List.iter (visitor#visit_ty ()) tys;
   List.iter (visitor#visit_texpr ()) exprs;
   List.iter (visitor#visit_generic_args ()) args;
+  List.iter (visitor#visit_trait_ref ()) trait_refs;
   (!types, !clauses)
 
 (** - [as_implicits]: if [explicit] is [None], then we use this parameter to

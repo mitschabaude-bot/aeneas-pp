@@ -4372,8 +4372,25 @@ let extract_trait_impl (ctx : extraction_ctx) (fmt : F.formatter)
     ctx_add_generic_params span impl.item_meta.name Item impl.llbc_generics
       impl.generics ctx
   in
-  extract_generic_params span ctx fmt TypeDeclId.TreeSet.empty Item
-    impl.generics (Some impl.explicit_info) type_params cg_params trait_clauses;
+  let mentioned =
+    mentioned_generics
+      ~tys:(List.map (fun (_, _, ty) -> ty) impl.types)
+      ~args:
+        ((impl.impl_trait.decl_generics
+         :: List.map (fun (_, _, (g : global_decl_ref)) -> g.global_generics)
+              impl.consts)
+        @ List.map
+            (fun (_, _, (m : fun_decl_ref binder)) ->
+              m.binder_value.fun_generics)
+            impl.methods
+        @ List.map
+            (fun (clause : trait_param) -> clause.generics)
+            impl.generics.trait_clauses)
+      ~trait_refs:impl.parent_trait_refs ()
+  in
+  extract_generic_params span ctx fmt TypeDeclId.TreeSet.empty
+    ~mentioned:(Some mentioned) Item impl.generics (Some impl.explicit_info)
+    type_params cg_params trait_clauses;
 
   (* Print the type *)
   F.pp_print_space fmt ();

@@ -984,6 +984,7 @@ let export_functions_group_scc inline_impl_funs (fmt : Format.formatter) (config
           List.iteri (fun i def ->
             Extract.extract_fun_decl_gen (OpenBody slots.(i)) ctx fmt SingleNonRec false def) decls;
           List.iteri (fun i def ->
+            ignore (Extract.member_name ctx def "_open_mono");
             Format.fprintf fmt "@,derive_open_mono %s %d@,"
               (Extract.member_name ctx def "_open") (List.length slots.(i))) decls;
           Format.fprintf fmt "@,@@[irreducible]@,def %s := aeneas_fix%% [" pack;

@@ -40,9 +40,13 @@ impl_def core.iter.traits.iterator.IteratorVecIntoIter (T : Type _) :
 def alloc.vec.into_iter.DoubleEndedIteratorIntoIter.next_back {T : Type _}
     (it : alloc.vec.into_iter.IntoIter T) :
   Result ((Option T) × (alloc.vec.into_iter.IntoIter T)) :=
-  match it.val.reverse with
+  match h : it.val.reverse with
   | [] => ok (none, it)
-  | hd :: tl => ok (some hd, .from tl.reverse (by grind))
+  | hd :: tl => ok (some hd, .from tl.reverse (by
+      have hl := congrArg List.length h
+      have hb := it.property
+      simp only [List.length_reverse, List.length_cons] at hl ⊢
+      omega))
 
 @[expose, reducible, rust_trait_impl
   "core::iter::traits::double_ended::DoubleEndedIterator<alloc::vec::into_iter::IntoIter<@T, @A>, @T>"

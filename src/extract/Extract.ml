@@ -2711,12 +2711,210 @@ let extract_fun_decl_hol4_opaque (ctx : extraction_ctx) (fmt : F.formatter)
 
     This function should be inserted between calls to {!start_fun_decl_group}
     and {!end_fun_decl_group}. *)
+let lean_seal_matches : (string, int) Hashtbl.t = Hashtbl.create 8
+
+let reset_lean_seal_matches () : unit = Hashtbl.clear lean_seal_matches
+
+let check_lean_seal_matches () : unit =
+  if backend () = Lean then
+    List.iter
+      (fun item ->
+        let count =
+          Option.value ~default:0 (Hashtbl.find_opt lean_seal_matches item)
+        in
+        if count = 0 then
+          [%craise_opt_span] None
+            ("`-lean-seal " ^ item ^ "` did not match any extracted Lean function")
+        else if count > 1 then
+          [%craise_opt_span] None
+            ("`-lean-seal " ^ item ^ "` matched " ^ string_of_int count
+           ^ " extracted Lean functions (expected 1)"))
+      !Config.lean_seal
+
+(** Emit a non-recursive Lean function as a sealed stand-in:
+    - [def NAME.source BINDERS : TYPE := do BODY]
+    - [opaque NAME.sealed BINDERS : {r : TYPE // r = @NAME.source ARGS} := ⟨_, rfl⟩]
+    - [def NAME BINDERS : TYPE := (@NAME.sealed ARGS).1]
+    - [theorem NAME.eq_source : @NAME = @NAME.source := by ...] *)
+let extract_fun_decl_lean_sealed (ctx : extraction_ctx) (fmt : F.formatter)
+    (kind : decl_kind) (has_decreases_clause : bool) (def : fun_decl) : unit =
+  let span = def.item_meta.span in
+  let def_name = ctx_get_local_function span def.def_id def.loop_id ctx in
+  if kind <> SingleNonRec then
+    [%craise] span
+      ("Cannot seal recursive or mutual function `" ^ def_name ^ "`");
+  if has_decreases_clause then
+    [%craise] span
+      ("Cannot seal function `" ^ def_name ^ "` with a decreases clause");
+  let def_body =
+    match def.body with
+    | Some b -> b
+    | None ->
+        [%craise] span ("Cannot seal opaque function `" ^ def_name ^ "`")
+  in
+  let _, fresh_fvar_id = FVarId.fresh_stateful_generator () in
+  let def_body = snd (open_all_fun_body fresh_fvar_id span def_body) in
+  let def = { def with body = Some def_body } in
+  (* Format parameters and return type once on a wide buffer so all four
+     declarations share the exact same binders and return type. *)
+  let collapse_ws (s : string) : string =
+    let buf = Buffer.create (String.length s) in
+    let in_ws = ref true in
+    String.iter
+      (fun c ->
+        if c = ' ' || c = '\n' || c = '\r' || c = '\t' then (
+          if not !in_ws then (
+            Buffer.add_char buf ' ';
+            in_ws := true))
+        else (
+          Buffer.add_char buf c;
+          in_ws := false))
+      s;
+    String.trim (Buffer.contents buf)
+  in
+  let pbuf = Buffer.create 128 in
+  let pfmt = F.formatter_of_buffer pbuf in
+  F.pp_set_margin pfmt 100000;
+  let space = ref false in
+  let ctx_gen, ctx_body, all_params =
+    extract_fun_parameters space ctx pfmt def
+  in
+  F.pp_print_flush pfmt ();
+  let binders_str = collapse_ws (Buffer.contents pbuf) in
+  let binders_part = if binders_str = "" then "" else " " ^ binders_str in
+  let tbuf = Buffer.create 64 in
+  let tfmt = F.formatter_of_buffer tbuf in
+  F.pp_set_margin tfmt 100000;
+  extract_ty span ctx_gen tfmt TypeDeclId.TreeSet.empty ~inside:false
+    def.signature.output;
+  F.pp_print_flush tfmt ();
+  let ret_ty_str = collapse_ws (Buffer.contents tbuf) in
+  let input_names =
+    List.map
+      (fun lv ->
+        let vid = [%add_loc] as_pat_open_fvar_id span lv in
+        ctx_get_var span vid ctx_body)
+      def_body.inputs
+  in
+  let arg_names = List.map snd all_params @ input_names in
+  List.iter
+    (fun nm ->
+      if nm = "" || nm = "_" || nm.[0] = '_' then
+        [%craise] span
+          ("Cannot seal `" ^ def_name ^ "`: unnamed binder `" ^ nm ^ "`"))
+    arg_names;
+  let args_part =
+    if arg_names = [] then "" else " " ^ String.concat " " arg_names
+  in
+  let emit_blank () =
+    F.pp_print_break fmt 0 0;
+    F.pp_print_cut fmt ()
+  in
+  (* 1. NAME.source *)
+  F.pp_print_break fmt 0 0;
+  F.pp_open_hvbox fmt 0;
+  F.pp_print_string fmt
+    ("/-- The value of the sealed stand-in `" ^ def_name ^ "`. -/");
+  F.pp_print_space fmt ();
+  F.pp_open_vbox fmt ctx.indent_incr;
+  F.pp_print_string fmt
+    ("def " ^ def_name ^ ".source" ^ binders_part ^ " : " ^ ret_ty_str
+   ^ " := do");
+  F.pp_print_space fmt ();
+  F.pp_open_hvbox fmt 0;
+  F.pp_open_hovbox fmt ctx.indent_incr;
+  extract_texpr span ctx_body fmt ~inside:false ~inside_do:true def_body.body;
+  F.pp_close_box fmt ();
+  F.pp_close_box fmt ();
+  F.pp_close_box fmt ();
+  F.pp_close_box fmt ();
+  emit_blank ();
+  (* 2. opaque NAME.sealed *)
+  F.pp_open_hvbox fmt 0;
+  F.pp_print_string fmt
+    ("/-- The opaque carrier of `" ^ def_name
+   ^ "`'s value: the kernel cannot unfold `" ^ def_name ^ "` past it. -/");
+  F.pp_print_space fmt ();
+  F.pp_print_string fmt
+    ("opaque " ^ def_name ^ ".sealed" ^ binders_part ^ " : {r : " ^ ret_ty_str
+   ^ " // r = @" ^ def_name ^ ".source" ^ args_part ^ "} := ⟨_, rfl⟩");
+  F.pp_close_box fmt ();
+  emit_blank ();
+  (* 3. def NAME with original docstring and attributes *)
+  extract_fun_comment ctx fmt def;
+  F.pp_print_space fmt ();
+  F.pp_open_hvbox fmt 0;
+  let reduc_attribute =
+    if def.backend_attributes.reducible then [ "reducible" ] else []
+  in
+  let trait_default =
+    if fun_source_is_trait_default ctx def.src then [ "trait_default" ] else []
+  in
+  let attributes = reduc_attribute @ trait_default in
+  extract_attributes span ctx fmt def.item_meta.name None attributes "rust_fun"
+    []
+    ~is_external:(not def.item_meta.is_local);
+  F.pp_open_vbox fmt ctx.indent_incr;
+  F.pp_print_string fmt
+    ("def " ^ def_name ^ binders_part ^ " : " ^ ret_ty_str ^ " :=");
+  F.pp_print_space fmt ();
+  F.pp_print_string fmt ("(@" ^ def_name ^ ".sealed" ^ args_part ^ ").1");
+  F.pp_close_box fmt ();
+  F.pp_close_box fmt ();
+  emit_blank ();
+  (* 4. theorem NAME.eq_source *)
+  F.pp_open_hvbox fmt 0;
+  F.pp_print_string fmt
+    ("/-- `" ^ def_name ^ "` is its value, as functions. -/");
+  F.pp_print_space fmt ();
+  F.pp_open_vbox fmt ctx.indent_incr;
+  F.pp_print_string fmt
+    ("theorem " ^ def_name ^ ".eq_source : @" ^ def_name ^ " = @" ^ def_name
+   ^ ".source := by");
+  if arg_names <> [] then (
+    F.pp_print_space fmt ();
+    F.pp_print_string fmt ("funext" ^ args_part));
+  F.pp_print_space fmt ();
+  F.pp_print_string fmt ("exact (@" ^ def_name ^ ".sealed" ^ args_part ^ ").2");
+  F.pp_close_box fmt ();
+  F.pp_close_box fmt ();
+  F.pp_print_break fmt 0 0
+
 let extract_fun_decl (ctx : extraction_ctx) (fmt : F.formatter)
     (kind : decl_kind) (has_decreases_clause : bool) (def : fun_decl) : unit =
   [%sanity_check] def.item_meta.span (not def.is_global_decl_body);
   (* We treat HOL4 opaque functions in a specific manner *)
   if backend () = HOL4 && Option.is_none def.body then
     extract_fun_decl_hol4_opaque ctx fmt def
+  else if
+    backend () = Lean && !Config.lean_seal <> [] && Option.is_none def.loop_id
+  then
+    let raw_name = name_to_string ctx def.item_meta.name in
+    let simple_name =
+      String.concat "::"
+        (TranslateCore.name_to_simple_name ctx.trans_ctx def.item_meta.name)
+    in
+    let matched =
+      List.filter
+        (fun item -> item = raw_name || item = simple_name)
+        !Config.lean_seal
+    in
+    match matched with
+    | [] -> extract_fun_decl_gen ctx fmt kind has_decreases_clause def
+    | [ rust_item ] ->
+        let prev =
+          Option.value ~default:0 (Hashtbl.find_opt lean_seal_matches rust_item)
+        in
+        let count = prev + 1 in
+        Hashtbl.replace lean_seal_matches rust_item count;
+        if count > 1 then
+          [%craise] def.item_meta.span
+            ("`-lean-seal " ^ rust_item ^ "` matched more than one Lean function");
+        extract_fun_decl_lean_sealed ctx fmt kind has_decreases_clause def
+    | items ->
+        [%craise] def.item_meta.span
+          ("Multiple `-lean-seal` entries matched `" ^ raw_name ^ "`: "
+         ^ String.concat ", " items)
   else extract_fun_decl_gen ctx fmt kind has_decreases_clause def
 
 (** Extract a global declaration body of the shape "QUALIF NAME : TYPE = BODY"

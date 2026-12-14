@@ -143,6 +143,9 @@ let () =
       ( "-emit-json",
         Arg.Set emit_json,
         " Emit a translation.json file alongside the Lean files (Lean only)" );
+      ( "-lean-seal",
+        Arg.String (fun s -> lean_seal := !lean_seal @ [ s ]),
+        " Emit the named Rust function as a sealed stand-in (repeatable, Lean only)" );
       ("-print-llbc", Arg.Set print_llbc, " Print the imported LLBC");
       ( "-abort-on-error",
         Arg.Set fail_hard,
@@ -470,6 +473,15 @@ let () =
       "The -max-recdepth option is valid only for the Lean backend";
   if !emit_json && not (backend () = Lean) then
     fail_with_error "The -emit-json option is valid only for the Lean backend";
+  if !lean_seal <> [] && not (backend () = Lean) then
+    fail_with_error "The -lean-seal option is valid only for the Lean backend";
+  let seen_seal = Hashtbl.create 8 in
+  List.iter
+    (fun item ->
+      if Hashtbl.mem seen_seal item then
+        fail_with_error ("Duplicate -lean-seal entry: " ^ item);
+      Hashtbl.add seen_seal item ())
+    !lean_seal;
 
   check_arg_implies !diagnose_detailed "-diagnose-detailed"
     !diagnose_micro_passes "-diagnose-micro-passes";

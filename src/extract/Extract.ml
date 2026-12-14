@@ -3701,14 +3701,23 @@ let extract_trait_decl_method_items_aux (ctx : extraction_ctx)
     let use_forall = generics_not_empty && backend_uses_forall in
     let use_arrows = generics_not_empty && not backend_uses_forall in
     let use_forall_use_sep = false in
+    let ({ inputs; output; _ } : fun_sig) = signature in
+    let mentioned =
+      Some
+        (mentioned_generics ~tys:(output :: inputs)
+           ~args:
+             (List.map
+                (fun (clause : trait_param) -> clause.generics)
+                method_generics.trait_clauses)
+           ())
+    in
     extract_generic_params span ctx fmt TypeDeclId.TreeSet.empty ~use_forall
-      ~use_forall_use_sep ~use_arrows Method method_generics
+      ~use_forall_use_sep ~use_arrows ~mentioned Method method_generics
       (Some method_explicit_info) type_params cg_params trait_clauses;
     if use_forall then F.pp_print_string fmt ",";
 
     (* Extract the inputs and output *)
     F.pp_print_space fmt ();
-    let ({ inputs; output; _ } : fun_sig) = signature in
     extract_fun_input_parameters_types span ctx fmt inputs;
     extract_ty span ctx fmt TypeDeclId.TreeSet.empty ~inside:false output
   in

@@ -845,10 +845,11 @@ let escape_name ?(qualified : bool = false) (name : string) : string =
   | FStar | Coq | HOL4 -> name
 
 (** Lean's [dupNamespace] linter rejects a declaration name in which a component
-    occurs twice. A component of a declared name which occurs earlier in the name,
-    or in the root namespace, gets primes until it is fresh (Rust identifiers
-    contain no primes). The renaming of a name extends the renaming of its
-    prefixes. *)
+    occurs twice, and its [nameCheck] linter a name containing [__]. A run of
+    underscores in a declared name becomes one underscore, and a component which
+    occurs earlier in the name, or in the root namespace, gets primes until it is
+    fresh (Rust identifiers contain no primes). The renaming of a name extends
+    the renaming of its prefixes. *)
 let lean_decl_name (name : string) : string =
   if backend () <> Lean then name
   else
@@ -865,7 +866,9 @@ let lean_decl_name (name : string) : string =
           let p = fresh seen p in
           p :: rename (p :: seen) parts
     in
-    String.concat "." (rename namespace (String.split_on_char '.' name))
+    let squash p = Str.global_replace (Str.regexp "__+") "_" p in
+    String.concat "."
+      (rename namespace (List.map squash (String.split_on_char '.' name)))
 
 (** The Lean name of the item [item] (a field or a method) of the declaration
     [decl] (see {!lean_decl_name}) *)

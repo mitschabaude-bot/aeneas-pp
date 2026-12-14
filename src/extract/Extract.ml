@@ -2342,9 +2342,8 @@ type recursive_emission =
 let member_name ctx (d : fun_decl) suffix =
   let id = FunId (FromLlbc (Pure.FunId d.def_id, d.loop_id)) in
   let name = ctx_get_raw (Some d.item_meta.span) id ctx ^ suffix in
-  if suffix <> "" then
-    [%cassert] d.item_meta.span (not (StringSet.mem name ctx.names_maps.names_map.names_set))
-      ("Recursive helper name collision: " ^ name);
+  if suffix <> "" && StringSet.mem name ctx.names_maps.names_map.names_set then
+    failwith ("Recursive helper name collision: " ^ name);
   escape_name name
 
 (** A fixed parameter needs a compatible slot in every member. Compare only
@@ -2400,15 +2399,6 @@ let emit_recursion_metadata ctx fmt decls =
 (** Use one slot for each distinct recursive callee, in declaration order.
     Looking up the callee by id preserves every occurrence in the body. *)
 let open_parameters ctx fmt span callees =
-  let map = ctx.names_maps.names_map in
-  let map =
-    { map with
-      names_set = StringSet.add "mk" map.names_set;
-      id_to_name = map.id_to_name
-        |> IdMap.add (VariantId (TBuiltin TResult, result_fail_id)) "Result.fail"
-        |> IdMap.add (VariantId (TBuiltin TError, error_failure_id)) "Error.panic" }
-  in
-  let ctx = {ctx with names_maps = {ctx.names_maps with names_map = map}} in
   List.fold_left (fun ctx (i, (callee : fun_decl)) ->
     let name = basename_to_unique ctx ("rec" ^ string_of_int i) in
     F.pp_open_hovbox fmt ctx.indent_incr;
@@ -2532,6 +2522,17 @@ let extract_fun_decl_gen emission (ctx : extraction_ctx) (fmt : F.formatter)
   F.pp_open_hovbox fmt 0;
   let space = ref true in
   let ctx, ctx_body, all_params = extract_fun_parameters space ctx fmt def in
+  (* A pattern variable in a Lean definition can resolve to the enclosing
+     structure's constructor. Keep the public signature and reserve that
+     constructor name when allocating locals in the body. *)
+  let ctx_body =
+    if backend () <> Lean then ctx_body
+    else
+      let maps = ctx_body.names_maps in
+      let m = maps.names_map in
+      let names_map = { m with names_set = StringSet.add "mk" m.names_set } in
+      { ctx_body with names_maps = { maps with names_map } }
+  in
   (* Print the return type - note that we have to be careful when
    * printing the input values for the decrease clause, because
    * it introduces bindings in the context... We thus "forget"
@@ -2751,6 +2752,8 @@ let extract_fun_decl_gen emission (ctx : extraction_ctx) (fmt : F.formatter)
   (match emission with
    | Wrapper _ ->
        F.pp_print_string fmt (" monotonicity by kernel_monotonicity_using " ^ member_name ctx def "_open_mono")
+   | Direct when kind = SingleRec && Option.is_some !lean_factor_mutual ->
+       F.pp_print_string fmt " monotonicity by kernel_monotonicity"
    | Direct | OpenBody _ -> ());
   (* Close the outer box for the definition *)
   F.pp_close_box fmt ();

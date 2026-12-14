@@ -1497,10 +1497,8 @@ type extract_file_info = {
           of the file *)
 }
 
-let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
-    : unit =
-  (* Open the file and create the formatter *)
-  let out = open_out fi.filename in
+let write_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
+    (out : out_channel) : unit =
   let fmt = Format.formatter_of_out_channel out in
   FormatCompat.use_byte_width fmt;
 
@@ -1649,8 +1647,19 @@ let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
         ^ " unique errors): " ^ fi.filename))
   else log#linfo (lazy ("Generated: " ^ fi.filename));
 
-  (* Flush and close the file *)
   close_out out
+
+(* A fatal name collision must not publish a prefix of a declaration group. *)
+let extract_file config ctx (fi : extract_file_info) =
+  let tmp, out = Filename.open_temp_file ~temp_dir:(Filename.dirname fi.filename)
+    ~perms:0o644 "aeneas" ".tmp" in
+  try
+    write_file config ctx fi out;
+    Sys.rename tmp fi.filename
+  with exn ->
+    close_out_noerr out;
+    Sys.remove tmp;
+    raise exn
 
 (** Compute the functions which the functions of the groups of mutually
     recursive functions and trait implementations call with a trait

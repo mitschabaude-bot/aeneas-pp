@@ -863,7 +863,20 @@ let ctx_get_raw (span : Meta.span option) (id : id) (ctx : extraction_ctx) :
     to be printed. See {!escape_name} for the meaning of [qualified]. *)
 let ctx_get ?(qualified : bool = false) (span : Meta.span option) (id : id)
     (ctx : extraction_ctx) : string =
-  escape_name ~qualified (ctx_get_raw span id ctx)
+  let name = ctx_get_raw span id ctx in
+  (* Lean looks in the definition's enclosing namespaces before consulting
+     open declarations. Qualify primitive constructors when a declaration
+     in the image could shadow their short names. *)
+  let name =
+    if backend () = Lean && StringSet.mem name ctx.names_maps.names_map.leaves then
+      match id with
+      | VariantId (TBuiltin TResult, _) -> "_root_.Aeneas.Std.Result." ^ name
+      | VariantId (TBuiltin TError, _) -> "_root_.Aeneas.Std.Error." ^ name
+      | VariantId (TBuiltin TLoopResult, _) -> "_root_.Aeneas.Std.ControlFlow." ^ name
+      | _ -> name
+    else name
+  in
+  escape_name ~qualified name
 
 let ctx_get_global (span : Meta.span) (id : A.GlobalDeclId.id)
     (ctx : extraction_ctx) : string =
